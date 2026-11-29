@@ -389,3 +389,16 @@ python3 .claude/skills/supervisao-supermercado/scripts/gerar_roteiro.py \
 - O lembrete do balanço mensal da pizzaria aparece no fechamento nos 3 dias que antecedem o último dia útil do mês (segunda a sexta; feriados não são considerados) e no próprio dia.
 - Requer `reportlab` (`pip install reportlab`).
 - Faixas de temperatura nunca são preenchidas pelo script: vêm do POP da rede.
+
+### Relatório de fim de turno (PDF automático)
+
+O script `scripts/gerar_relatorio.py` gera o formulário do relatório de fim de turno (Modo 3) para preencher à caneta: situação geral, temperaturas, recebimento, perdas e trocas por setor, validade, estoque, equipe, setores sem responsável e pendências.
+
+```
+python3 .claude/skills/supervisao-supermercado/scripts/gerar_relatorio.py \
+  --data 2026-12-01 --supervisor "Nome" --saida relatorio.pdf
+```
+
+- No último dia útil do mês (segunda a sexta; feriados não considerados), o formulário inclui o quadro do balanço mensal da pizzaria.
+- O que não foi verificado vai como "não verificado neste turno".
+- Requer `reportlab`.
