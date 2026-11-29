@@ -1,0 +1,37 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; color: #f1e6d6; }
+    #hook-kicker { position: absolute; left: 0; right: 0; top: 310px; text-align: center; font: 800 34px "Nunito", sans-serif; letter-spacing: .2em; color: #e39a5c; }
+    .hook-line { position: absolute; left: 0; right: 0; text-align: center; font-family: "Playfair Display", serif; font-weight: 800; font-size: 210px; line-height: 1; letter-spacing: -.02em; }
+    #hook-l1 { top: 450px; } #hook-l2 { top: 690px; } #hook-l3 { top: 930px; color: #e39a5c; font-style: italic; }
+    #hook-cup { position: absolute; left: 390px; top: 1360px; width: 300px; height: 270px; }
+  </style>
+  <div id="root" data-composition-id="hook" data-width="1080" data-height="1920">
+    <div id="hook-kicker">BOOKAFÉ · NHANDEARA-SP</div>
+    <div id="hook-l1" class="hook-line">Café,</div>
+    <div id="hook-l2" class="hook-line">livros</div>
+    <div id="hook-l3" class="hook-line">e fé.</div>
+    <svg id="hook-cup" viewBox="0 -20 300 280" fill="none">
+      <path id="hook-s1" d="M115 95 C95 65 135 45 115 10" stroke="#e39a5c" stroke-width="9" stroke-linecap="round"/>
+      <path id="hook-s2" d="M150 95 C130 60 170 40 150 0" stroke="#e39a5c" stroke-width="9" stroke-linecap="round"/>
+      <path id="hook-s3" d="M185 95 C165 65 205 45 185 10" stroke="#e39a5c" stroke-width="9" stroke-linecap="round"/>
+      <ellipse cx="150" cy="236" rx="125" ry="16" fill="#3e3026"/>
+      <path d="M60 118 H240 V155 C240 205 205 232 150 232 C95 232 60 205 60 155 Z" fill="#f6f0e6"/>
+      <ellipse cx="150" cy="118" rx="90" ry="14" fill="#5a3520"/>
+      <path d="M240 130 C292 130 292 190 233 192" stroke="#f6f0e6" stroke-width="14" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#hook-kicker", { opacity: 0, y: -16 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, 0);
+    tl.fromTo("#hook-cup", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 0);
+    ["#hook-l1", "#hook-l2", "#hook-l3"].forEach((s, i) => {
+      tl.fromTo(s, { opacity: 0, y: 70, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.5, ease: "power4.out" }, 0.05 + i * 0.4);
+    });
+    ["#hook-s1", "#hook-s2", "#hook-s3"].forEach((s, i) => {
+      tl.fromTo(s, { opacity: 0, y: 24 }, { opacity: 0.9, y: -14, duration: 0.9, ease: "sine.inOut", yoyo: true, repeat: 1 }, 0.3 + i * 0.25);
+    });
+    tl.to(["#hook-kicker", "#hook-l1", "#hook-l2", "#hook-l3", "#hook-cup"], { opacity: 0, duration: 0.3, ease: "power2.in" }, 2.65);
+    window.__timelines["hook"] = tl;
+  </script>
+</template>
