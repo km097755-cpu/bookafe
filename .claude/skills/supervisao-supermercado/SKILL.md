@@ -373,3 +373,19 @@ O plano completo da loja está na página Notion **"Plano de Supervisão — Sup
 - **Controle de validade** — calcula o alerta (urgente / atenção) pela janela de dias.
 
 Quando o supervisor pedir para registrar perda ou validade, direcione para esses bancos. Esta skill e a página Notion devem dizer a mesma coisa: se uma das duas mudar (janela de alerta, faixas de temperatura, indicadores), atualize a outra.
+
+---
+
+## Rotina diária (PDF automático)
+
+O script `scripts/gerar_roteiro.py` (nesta pasta) gera o roteiro do dia em PDF, com quadro de responsáveis, blocos de horário com quadradinhos, tabela de temperaturas e pendências em branco.
+
+```
+python3 .claude/skills/supervisao-supermercado/scripts/gerar_roteiro.py \
+  --data 2026-12-01 --demanda "recebimento pesado" --dor "falta de gente" --saida roteiro.pdf
+```
+
+- Sem `--data` usa o dia de hoje (fuso de São Paulo). `--demanda` e `--dor` são opcionais; em branco, ficam como linha para escrever à mão.
+- O lembrete do balanço mensal da pizzaria aparece no fechamento nos 3 dias que antecedem o último dia útil do mês (segunda a sexta; feriados não são considerados) e no próprio dia.
+- Requer `reportlab` (`pip install reportlab`).
+- Faixas de temperatura nunca são preenchidas pelo script: vêm do POP da rede.
