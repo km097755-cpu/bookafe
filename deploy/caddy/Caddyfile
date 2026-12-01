@@ -1,0 +1,13 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$CHATWOOT_DOMAIN} {
+	encode gzip
+	reverse_proxy chatwoot-web:3000
+}
+
+{$OPENPROJECT_DOMAIN} {
+	encode gzip
+	reverse_proxy openproject-web:80
+}

@@ -1,0 +1,28 @@
+# OpenProject (gestão de projetos) — imagem oficial "all-in-one" (web + worker + Postgres embutido)
+# Imagem estável mais recente publicada: 17. Para produção grande, use o compose com Postgres separado:
+# https://www.openproject.org/docs/installation-and-operations/installation/docker/
+name: openproject
+
+services:
+  openproject:
+    image: openproject/openproject:17
+    restart: always
+    env_file: .env
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - pgdata:/var/openproject/pgdata
+      - assets:/var/openproject/assets
+    networks:
+      default:
+      proxy:
+        aliases: [openproject-web]
+
+volumes:
+  pgdata:
+  assets:
+
+networks:
+  proxy:
+    external: true
+    name: proxy
