@@ -12,6 +12,8 @@ Stack pronta para um servidor Linux com Docker. Testada de ponta a ponta (subida
 deploy/
 ├── generate-secrets.sh     # cria os .env com segredos aleatórios
 ├── up.sh                   # sobe tudo na ordem certa
+├── backup.sh               # backup criptografado de tudo (+ envio opcional à nuvem)
+├── backup.env.example      # configuração do backup (senha, retenção, nuvem)
 ├── chatwoot/               # docker-compose.yml + .env.example
 ├── openproject/            # docker-compose.yml + .env.example
 └── caddy/                  # docker-compose.yml + Caddyfile + .env.example
@@ -57,29 +59,62 @@ for d in caddy chatwoot openproject; do docker compose -f $d/docker-compose.yml 
 
 Não use `down -v`: o `-v` apaga os volumes, ou seja, todos os dados.
 
-## Backup (faça antes de qualquer atualização)
+## Backup automático
 
-Guarde os três arquivos `.env` em um cofre de senhas. Eles não vão para o git (`.gitignore`). Sem o `SECRET_KEY_BASE` de cada serviço, os dados dos backups ficam ilegíveis.
+`backup.sh` gera **um único arquivo** com: dump do banco do Chatwoot, anexos do Chatwoot, os dois volumes do OpenProject e os `.env`. Ele criptografa (GPG AES-256), confere o pacote, apaga backups antigos e, se configurado, envia para a nuvem.
 
 ```bash
-mkdir -p backups
+./backup.sh            # backup + envio à nuvem (se RCLONE_REMOTE estiver preenchido)
+./backup.sh --local    # só guarda no servidor
+```
 
-# Chatwoot: dump do banco
-docker compose -f chatwoot/docker-compose.yml exec -T postgres \
-  pg_dump -U postgres chatwoot_production | gzip > backups/chatwoot-$(date +%F).sql.gz
+- A senha de criptografia (`BACKUP_PASSPHRASE`) é gerada em `backup.env` pelo `generate-secrets.sh`. **Copie-a para um cofre de senhas fora do servidor.** Sem ela o backup não abre, e se o servidor morrer a senha morre junto.
+- **O OpenProject fica parado durante a cópia** (cerca de 10 a 60 segundos) para o banco embutido ficar consistente. Agende para a madrugada. O Chatwoot continua no ar. Em teste, o OpenProject levou cerca de 1 minuto para responder de novo depois de religar.
+- O envio à nuvem é recusado se não houver `BACKUP_PASSPHRASE`, porque o pacote contém todos os segredos.
+- Por padrão guarda 7 dias no servidor e 30 dias na nuvem (`RETENTION_DAYS` e `REMOTE_RETENTION_DAYS`).
 
-# Chatwoot: arquivos enviados (anexos)
-docker run --rm -v chatwoot_storage_data:/d -v "$PWD/backups":/b alpine \
-  tar czf /b/chatwoot-storage-$(date +%F).tgz -C /d .
+**Nuvem (opcional):** instale o [`rclone`](https://rclone.org/install/) no servidor (sem ele, o script tenta usar a imagem Docker `rclone/rclone`) e preencha em `backup.env` o `RCLONE_REMOTE` e as variáveis `RCLONE_CONFIG_NUVEM_*`. Há um exemplo para Backblaze B2, Cloudflare R2 e AWS S3 no `backup.env.example`. Teste uma vez à mão e confira o arquivo no painel do provedor.
 
-# OpenProject: pare, copie os dois volumes e suba de novo (o banco é embutido)
+**Agendar todo dia às 3h:**
+```bash
+( crontab -l 2>/dev/null; echo '0 3 * * * cd /CAMINHO/deploy && ./backup.sh >> /var/log/deploy-backup.log 2>&1' ) | crontab -
+```
+
+## Restaurar um backup
+
+Faça isto num servidor onde a stack já foi criada ao menos uma vez (`./up.sh`), para os volumes existirem. Num servidor novo, primeiro recoloque os `.env` (passo 1) e rode `./up.sh`; **não** rode `generate-secrets.sh`, que criaria segredos novos e os dados antigos ficariam ilegíveis.
+
+```bash
+cd deploy
+# 1. Abrir o pacote (pede a senha, ou use passphrase-fd como no backup.sh)
+mkdir restore && gpg -d backups/deploy-backup-AAAA-MM-DD_HHMMSS.tar.gpg | tar xf - -C restore
+#    Servidor novo: tar xzf restore/envs.tar.gz   (devolve chatwoot/.env, openproject/.env, caddy/.env, backup.env)
+
+CW_IMG=$(grep -m1 -E '^\s*image:' chatwoot/docker-compose.yml | awk '{print $2}')
+OP_IMG=$(grep -m1 -E '^\s*image:' openproject/docker-compose.yml | awk '{print $2}')
+
+# 2. Chatwoot: banco e anexos (isto SUBSTITUI os dados atuais)
+docker compose -f chatwoot/docker-compose.yml stop rails sidekiq
+gzip -dc restore/chatwoot-db.sql.gz | docker compose -f chatwoot/docker-compose.yml exec -T postgres \
+  psql -U postgres -d chatwoot_production -q
+gzip -dc restore/chatwoot-storage.tar.gz | docker run --rm -i --entrypoint tar \
+  -v chatwoot_storage_data:/d $CW_IMG xf - -C /d
+docker compose -f chatwoot/docker-compose.yml start rails sidekiq
+
+# 3. OpenProject: esvazia e restaura os dois volumes
 docker compose -f openproject/docker-compose.yml stop
 for v in pgdata assets; do
-  docker run --rm -v openproject_$v:/d -v "$PWD/backups":/b alpine \
-    tar czf /b/openproject-$v-$(date +%F).tgz -C /d .
+  docker run --rm --entrypoint sh -v openproject_$v:/d $OP_IMG -c 'find /d -mindepth 1 -delete'
+  gzip -dc restore/openproject-$v.tar.gz | docker run --rm -i --entrypoint tar \
+    -v openproject_$v:/d $OP_IMG xf - -C /d
 done
 docker compose -f openproject/docker-compose.yml start
+
+# 4. Limpar (a pasta restore/ contém dados e segredos em claro)
+rm -rf restore
 ```
+
+Testado: com uma tabela do Chatwoot apagada e os dois volumes do OpenProject esvaziados, estes comandos devolveram tudo (138 linhas da tabela, anexos e o banco do OpenProject, que subiu sem recriar o cluster).
 
 ## Problemas conhecidos
 
@@ -95,5 +130,5 @@ docker compose -f openproject/docker-compose.yml start
 
 - **OpenProject 17, não 18.** O repositório clonado (`opf/openproject`) está na versão de desenvolvimento 18.1.0, mas ainda não existe imagem Docker publicada da 18. Quando existir, troque a tag em `openproject/docker-compose.yml`.
 - O OpenProject usa a imagem *all-in-one* com Postgres embutido, adequada para equipes pequenas e médias. Para uso pesado, adote a instalação com Postgres separado da documentação oficial.
-- Nada aqui configura backup automático, monitoramento ou firewall. Os backups acima são manuais.
+- Nada aqui configura monitoramento, alertas de falha do backup ou firewall. Se o `cron` do backup falhar, ninguém é avisado: confira o log `/var/log/deploy-backup.log` de vez em quando.
 - Os outros projetos analisados (AppFlowy, Cap, OpenWhispr, VoiceStudio, cal.diy, open-seo, Open-Generative-AI) não fazem parte desta pasta.

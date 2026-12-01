@@ -1,3 +1,7 @@
 # Segredos gerados por generate-secrets.sh nunca vão para o git
 .env
 */.env
+
+# Backup
+backup.env
+backups/

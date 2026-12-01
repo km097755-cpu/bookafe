@@ -47,7 +47,13 @@ if make_env caddy; then
   [ -n "$EMAIL" ] && setkv caddy/.env ACME_EMAIL "$EMAIL"
 fi
 
+if [ -f backup.env ]; then echo "= backup.env já existe, mantido"; else
+  cp backup.env.example backup.env; chmod 600 backup.env
+  setkv backup.env BACKUP_PASSPHRASE "$(rand 24)"
+  echo "+ backup.env criado (senha de criptografia dos backups — guarde-a FORA do servidor)"
+fi
+
 if [ -z "$CW_DOMAIN$OP_DOMAIN$EMAIL" ]; then
   echo "! Sem domínios informados: edite FRONTEND_URL (chatwoot), OPENPROJECT_HOST__NAME (openproject) e caddy/.env."
 fi
-echo "Pronto. FAÇA BACKUP dos três .env: sem eles os dados não são recuperáveis."
+echo "Pronto. Guarde os .env e a BACKUP_PASSPHRASE (backup.env) em um cofre de senhas: sem eles os dados não são recuperáveis."
