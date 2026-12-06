@@ -134,6 +134,11 @@ h1 { font-size: clamp(3.2rem, 13vw, 6rem); font-weight: 800; line-height: .95; l
 .tabs a { flex: none; padding: .45rem 1rem; border-radius: 999px; border: 1px solid var(--line); color: var(--fg); text-decoration: none; font-weight: 500; font-size: .95rem; white-space: nowrap; }
 .tabs a[aria-current="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
 
+/* busca */
+.search { padding-block: 1rem 0; }
+.search input { width: 100%; min-height: 3rem; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; }
+.nosearch { text-align: center; color: var(--muted); padding-block: 2rem; margin: 0; }
+
 /* cardápio */
 main { padding-bottom: 7rem; }
 .cat { padding-block: 2rem 1rem; }
@@ -246,6 +251,8 @@ textarea { min-height: 4rem; resize: vertical; }
 </header>
 
 <nav class="tabs" aria-label="Categorias do cardápio"><div class="wrap" id="tabs"></div></nav>
+
+<div class="wrap search"><input type="search" id="busca" placeholder="Buscar no cardápio (ex.: bolo, sem glúten, café)" aria-label="Buscar no cardápio" autocomplete="off"></div>
 
 <main class="wrap" id="menu"></main>
 
@@ -411,6 +418,32 @@ textarea { min-height: 4rem; resize: vertical; }
     $("tabs").innerHTML = CARDAPIO.map(function (cat) { return '<a href="#' + cat.id + '">' + esc(cat.categoria) + '</a>'; }).join("") +
       (visivel(LOJA.livros) ? '<a href="#cat-livros">Livros</a>' : "");
   }
+
+  // busca: esconde itens e categorias que não combinam (ignora acentos e maiúsculas)
+  function filtrar() {
+    var q = slug($("busca").value).replace(/-/g, " ").trim();
+    var achou = 0;
+    CARDAPIO.forEach(function (cat) {
+      var visiveis = 0;
+      cat.itens.forEach(function (it) {
+        var txt = slug([it.nome, it.desc, it.tamanho, (it.tags || []).join(" ")].join(" ")).replace(/-/g, " ");
+        var ok = !q || q.split(" ").every(function (w) { return txt.indexOf(w) > -1; });
+        var li = $("c-" + it.id).parentNode;
+        li.hidden = !ok;
+        if (ok) visiveis++;
+      });
+      $(cat.id).hidden = !visiveis;
+      achou += visiveis;
+    });
+    var livros = $("cat-livros"); if (livros) livros.hidden = !!q;
+    $("tabs").parentNode.hidden = !!q;
+    var vazio = $("semResultado");
+    if (!achou && q) {
+      if (!vazio) { vazio = document.createElement("p"); vazio.id = "semResultado"; vazio.className = "nosearch"; vazio.setAttribute("role", "status"); $("menu").appendChild(vazio); }
+      vazio.textContent = "Nada encontrado para “" + $("busca").value.trim() + "”.";
+    } else if (vazio) vazio.remove();
+  }
+  $("busca").addEventListener("input", filtrar);
 
   function refreshItem(id) { var el = $("c-" + id); if (el) el.innerHTML = controle(produtos[id]); }
 
@@ -666,6 +699,7 @@ textarea { min-height: 4rem; resize: vertical; }
     $("obs").value = "";
     $("troco").value = "";
     $("cliente").value = ""; store.set("bookafe-cliente", ""); // próxima pessoa da mesa digita o próprio nome
+    $("busca").value = "";
     renderMenu(); refreshBar(); spy();
     $("dlg").close();
   });
