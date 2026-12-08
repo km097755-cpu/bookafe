@@ -92,7 +92,7 @@ def cmd_run(a):
     random.Random(a.seed).shuffle(cells)  # intercala para diluir ruído de horário/cache
     f0 = Path(a.file)
     if a.resume and f0.exists():  # pula o que já foi medido (mesma ordem embaralhada, mesma seed)
-        feitos = {(r["variant"], r["task"], r["rep"]) for r in map(json.loads, f0.read_text(encoding="utf-8").splitlines()) if r.strip()}
+        feitos = {(r["variant"], r["task"], r["rep"]) for r in (json.loads(l) for l in f0.read_text(encoding="utf-8").splitlines() if l.strip())}
         cells = [c for c in cells if c not in feitos]
     print(f"{len(cells)} execuções | modelo={a.model} | teto/execução=US${a.budget}")
     OUT.mkdir(exist_ok=True); f = Path(a.file)
