@@ -6,7 +6,7 @@ Mede, com números reais do Claude Code, quanto cada configuração gasta nas me
 ```bash
 python3 bench/token-ab/run.py dry                         # mostra a matriz, não gasta nada
 python3 bench/token-ab/run.py run --reps 1 --tasks T1     # fumaça (2-4 execuções)
-python3 bench/token-ab/run.py run --reps 5                # teste real: 4 variantes x 5 tarefas x 5 = 100 execuções
+python3 bench/token-ab/run.py run --reps 5                # teste real: 3 variantes (A,B,E) x 5 tarefas x 5 = 75 execuções
 python3 bench/token-ab/run.py report                      # tabela comparativa
 ```
 Opções: `--model sonnet|opus`, `--variants A,B`, `--tasks T1,T3`, `--budget 1.0` (teto US$ por execução).
@@ -18,6 +18,7 @@ Opções: `--model sonnet|opus`, `--variants A,B`, `--tasks T1,T3`, `--budget 1.
 | B | Sem `.claude/skills` (testa o custo de carregar skills) |
 | C | Instrução de saída curta (`--append-system-prompt`) |
 | D | B + C |
+| E | Limpeza real: só as 5 skills que ficaram em `.claude/skills` (as outras 21 estão em `.claude/skills-off`) |
 
 Para testar Caveman, RTK, etc., adicione uma entrada em `VARIANTS` (flag, plugin ou hook) e rode de novo.
 
