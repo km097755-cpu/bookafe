@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).parent / "results"
 
 # ---------- VARIANTES (cada uma muda um fator em relação à A) ----------
+FIVE = {"pdf", "xlsx", "frontend-design", "webapp-testing"}
 TERSE = ("Responda no mínimo de palavras possível. Sem preâmbulo, sem recapitular o pedido, "
          "sem explicar o que fez. Faça a tarefa e termine com no máximo 1 linha.")
 VARIANTS = {
@@ -22,7 +23,8 @@ VARIANTS = {
     "B": dict(desc="Nenhuma skill",                                    skills="none", append=None),
     "C": dict(desc="Saída curta (system prompt 'terse'), 26 skills",   skills="all",  append=TERSE),
     "D": dict(desc="Nenhuma skill + saída curta",                      skills="none", append=TERSE),
-    "E": dict(desc="Limpeza real: só as skills de .claude/skills hoje", skills="lean", append=None),
+    "E": dict(desc="Limpeza real: só as skills de .claude/skills hoje (1: supervisao-supermercado)", skills="lean", append=None),
+    "G": dict(desc="5 skills: supervisao + pdf, xlsx, frontend-design, webapp-testing", skills="five", append=None),
 }
 
 # ---------- TAREFAS + verificação automática de correção ----------
@@ -49,13 +51,14 @@ def prepare(variant, dest):
     for f in ("index.html", "qr-mesas.html", "README.md"):
         shutil.copy(ROOT / f, dest / f)
     mode = VARIANTS[variant]["skills"]
-    if mode in ("all", "lean"):
+    if mode in ("all", "lean", "five"):
         sk = dest / ".claude" / "skills"; sk.mkdir(parents=True)
         srcs = [ROOT / ".claude" / "skills"]
-        if mode == "all": srcs.append(ROOT / ".claude" / "skills-off")  # baseline = antes da limpeza
+        if mode in ("all", "five"): srcs.append(ROOT / ".claude" / "skills-off")  # baseline = antes da limpeza
         for src in srcs:
             for p in src.iterdir():
-                if p.is_dir(): shutil.copytree(p, sk / p.name)
+                if p.is_dir() and (mode != "five" or src.name == "skills" or p.name in FIVE):
+                    shutil.copytree(p, sk / p.name)
 
 def run_one(variant, tid, rep, model, budget, timeout):
     v, t = VARIANTS[variant], TASKS[tid]
@@ -127,7 +130,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["run", "report", "dry"])
     ap.add_argument("--reps", type=int, default=3); ap.add_argument("--model", default="sonnet")
-    ap.add_argument("--variants", default="A,B,E"); ap.add_argument("--tasks", default=",".join(TASKS))
+    ap.add_argument("--variants", default="A,B,E,G"); ap.add_argument("--tasks", default=",".join(TASKS))
     ap.add_argument("--budget", type=float, default=1.0); ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--file", default=str(OUT / "results.jsonl"))

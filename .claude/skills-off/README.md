@@ -7,4 +7,4 @@ Para usar uma skill, mova a pasta de volta:
 
     git mv .claude/skills-off/<nome> .claude/skills/<nome>
 
-Ativas por padrão: supervisao-supermercado, pdf, xlsx, frontend-design, webapp-testing.
+Ativa por padrão: supervisao-supermercado (as demais, incluindo pdf, xlsx, frontend-design e webapp-testing, ficam aqui).
