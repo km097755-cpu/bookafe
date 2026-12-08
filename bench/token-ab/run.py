@@ -90,6 +90,10 @@ def cmd_run(a):
     variants, tasks = a.variants.split(","), a.tasks.split(",")
     cells = [(v, t, r) for r in range(a.reps) for t in tasks for v in variants]
     random.Random(a.seed).shuffle(cells)  # intercala para diluir ruído de horário/cache
+    f0 = Path(a.file)
+    if a.resume and f0.exists():  # pula o que já foi medido (mesma ordem embaralhada, mesma seed)
+        feitos = {(r["variant"], r["task"], r["rep"]) for r in map(json.loads, f0.read_text(encoding="utf-8").splitlines()) if r.strip()}
+        cells = [c for c in cells if c not in feitos]
     print(f"{len(cells)} execuções | modelo={a.model} | teto/execução=US${a.budget}")
     OUT.mkdir(exist_ok=True); f = Path(a.file)
     with f.open("a", encoding="utf-8") as fh:
@@ -132,7 +136,7 @@ if __name__ == "__main__":
     ap.add_argument("--reps", type=int, default=3); ap.add_argument("--model", default="sonnet")
     ap.add_argument("--variants", default="A,B,E,G"); ap.add_argument("--tasks", default=",".join(TASKS))
     ap.add_argument("--budget", type=float, default=1.0); ap.add_argument("--timeout", type=int, default=300)
-    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--seed", type=int, default=7); ap.add_argument("--resume", action="store_true")
     ap.add_argument("--file", default=str(OUT / "results.jsonl"))
     a = ap.parse_args()
     {"run": cmd_run, "report": cmd_report, "dry": cmd_dry}[a.cmd](a)
