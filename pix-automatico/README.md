@@ -6,7 +6,7 @@ Com isto ligado, o cardápio **sabe sozinho quando o Pix caiu**:
 2. Ele paga no app do banco. Na tela do cardápio aparece **"✅ Pagamento confirmado!"** sem ele fazer nada.
 3. O pedido chega no WhatsApp com **"✅ CONFIRMADO pelo Mercado Pago"** e um link **"Conferir antes de preparar"**.
 4. A equipe toca no link e vê **PAGO ✅** (em verde), o valor, a hora e os itens, lidos na hora direto do Mercado Pago.
-5. Na hora de preparar, a equipe toca em **"🍳 Vou preparar este pedido"**. A partir daí, quem abrir o mesmo link de novo vê **JÁ USADO ⚠️** (em amarelo) com a hora em que foi preparado. Assim, um cliente não consegue reaproveitar o link de um pedido antigo já pago.
+5. Na hora de preparar, a equipe escreve o nome em **"Seu nome"** e toca em **"🍳 Vou preparar este pedido"**. O celular lembra o nome, então nas próximas vezes ele já vem preenchido. A partir daí, quem abrir o mesmo link de novo vê **JÁ USADO ⚠️** (em amarelo) com **quem** marcou e a hora. Assim, um cliente não consegue reaproveitar o link de um pedido antigo já pago.
 
 > **Por que o link?** O cliente pode editar o texto do WhatsApp antes de enviar. A página do link, não: ela é assinada pelo servidor e mostra o que o Mercado Pago diz. **Regra da casa: só prepara quem viu PAGO ✅ no link e tocou em "Vou preparar". Se aparecer JÁ USADO ⚠️, não prepara.**
 
@@ -103,7 +103,7 @@ Depois de mudar, rode `npm run deploy` de novo.
   - `POST /pix` cria a cobrança e confere se o total bate com os itens.
   - `GET /pix/:id?t=` diz se o Pix foi pago.
   - `GET /p/:id?t=` é a página de conferência.
-  - `POST /p/:id/preparar?t=` é o botão "Vou preparar": marca o Pix como usado no KV `CONFERIDOS` (só se estiver pago).
+  - `POST /p/:id/preparar?t=` é o botão "Vou preparar": exige o campo `nome`, marca o Pix como usado no KV `CONFERIDOS` (só se estiver pago) e guarda o nome no cookie `bkf_equipe` do celular da equipe.
   - O `t` é uma assinatura HMAC do id: sem ela, ninguém consulta pedidos dos outros.
 - `npm test`: testes com o Mercado Pago simulado.
 - O cardápio pergunta o status a cada 3 s e na hora em que o cliente volta do app do banco. Se o celular recarregar a página no meio do pagamento, o mesmo Pix é retomado (fica salvo no aparelho) e não nasce uma segunda cobrança.

@@ -144,8 +144,13 @@ const kvFalso = () => {
   };
 };
 const comKV = (kv) => ({ ...ENV, CONFERIDOS: kv });
-const getEnv = (path, env) => worker.fetch(new Request(BASE + path), env);
-const preparar = (path, env) => worker.fetch(new Request(BASE + path, { method: "POST" }), env);
+const getEnv = (path, env, cookie) => worker.fetch(new Request(BASE + path, { headers: cookie ? { Cookie: cookie } : {} }), env);
+// o botão manda o formulário com o nome de quem vai preparar (padrão: Ana)
+const preparar = (path, env, nome = "Ana") => worker.fetch(new Request(BASE + path, {
+  method: "POST",
+  headers: { "Content-Type": "application/x-www-form-urlencoded" },
+  body: nome == null ? "" : new URLSearchParams({ nome }).toString()
+}), env);
 const pagar = (id) => Object.assign(pagamentos.get(id), { status: "approved", date_approved: new Date(Date.now() - 2 * 60000).toISOString() });
 
 test("PAGO mostra o botão 'Vou preparar', e a prévia do WhatsApp (GET) não gasta o link", async () => {
@@ -174,11 +179,76 @@ test("depois de 'Vou preparar', o mesmo link mostra JÁ USADO com a hora, sem ve
 
   const h = await (await getEnv(`/p/${c.id}?t=${c.t}`, env)).text();
   assert.match(h, /JÁ USADO ⚠️/);
-  assert.match(h, /marcado como preparado em \d\d\/\d\d, \d\d:\d\d/);
+  assert.match(h, /marcado como preparado por <strong>Ana<\/strong> em \d\d\/\d\d, \d\d:\d\d/);
   assert.match(h, /Não prepare de novo/);
   assert.doesNotMatch(h, /class="box ok"/);
   assert.doesNotMatch(h, /Vou preparar este pedido/);
   assert.match(h, /BKF1A2B3C/); // o nº do pedido continua visível para comparar
+});
+
+test("o botão vem com o campo 'Seu nome' obrigatório, vazio na 1ª vez", async () => {
+  const env = comKV(kvFalso());
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  const h = await (await getEnv(`/p/${c.id}?t=${c.t}`, env)).text();
+  assert.match(h, /<label for="nome">Seu nome<\/label>/);
+  assert.match(h, /<input id="nome" name="nome" required maxlength="30" autocomplete="name" value="">/);
+});
+
+test("'Vou preparar' lembra o nome no celular (cookie) e preenche o campo na próxima vez", async () => {
+  const env = comKV(kvFalso());
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  const r = await preparar(`/p/${c.id}/preparar?t=${c.t}`, env, "  Ana   Paula ");
+  const ck = r.headers.get("Set-Cookie");
+  assert.match(ck, /^bkf_equipe=Ana%20Paula;/);
+  assert.match(ck, /Path=\/p/);
+  assert.match(ck, /Max-Age=31536000/);
+  assert.match(ck, /SameSite=Lax/);
+  assert.match(ck, /Secure/);
+
+  const outro = await (await criar({ ...pedidoValido(), pedido: "BKF7Q7Q7Q" })).json();
+  pagar(outro.id);
+  const h = await (await getEnv(`/p/${outro.id}?t=${outro.t}`, env, "x=1; bkf_equipe=Ana%20Paula")).text();
+  assert.match(h, /value="Ana Paula"/);
+});
+
+test("'Vou preparar' sem nome não marca e pede o nome", async () => {
+  const kv = kvFalso(), env = comKV(kv);
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  for (const nome of [null, "", "   "]) {
+    const r = await preparar(`/p/${c.id}/preparar?t=${c.t}`, env, nome);
+    assert.equal(r.status, 400, JSON.stringify(nome));
+    assert.match(await r.text(), /Escreva seu nome/);
+  }
+  assert.equal(kv.dados.size, 0);
+});
+
+test("nome com HTML é escapado na tela e no campo", async () => {
+  const env = comKV(kvFalso());
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  await preparar(`/p/${c.id}/preparar?t=${c.t}`, env, '<img src=x onerror=alert(1)>"');
+  const h = await (await getEnv(`/p/${c.id}?t=${c.t}`, env)).text();
+  assert.doesNotMatch(h, /<img src=x/);
+  assert.match(h, /&lt;img src=x onerror=alert\(1\)&gt;&quot;/);
+  const outro = await (await criar({ ...pedidoValido(), pedido: "BKF8R8R8R" })).json();
+  pagar(outro.id);
+  const h2 = await (await getEnv(`/p/${outro.id}?t=${outro.t}`, env, "bkf_equipe=%22%3E%3Cscript%3E")).text();
+  assert.doesNotMatch(h2, /"><script>/);
+  assert.match(h2, /value="&quot;&gt;&lt;script&gt;"/);
+});
+
+test("marcação antiga, gravada antes do nome existir, continua mostrando JÁ USADO", async () => {
+  const kv = kvFalso(), env = comKV(kv);
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  kv.dados.set("prep:" + c.id, JSON.stringify({ em: "2026-12-14T18:11:00.000Z" }));
+  const h = await (await getEnv(`/p/${c.id}?t=${c.t}`, env)).text();
+  assert.match(h, /JÁ USADO ⚠️/);
+  assert.match(h, /marcado como preparado em 14\/12, 15:11/);
+  assert.doesNotMatch(h, /por <strong>/);
 });
 
 test("apertar 'Vou preparar' duas vezes guarda a primeira hora", async () => {
@@ -189,7 +259,7 @@ test("apertar 'Vou preparar' duas vezes guarda a primeira hora", async () => {
   const primeira = [...kv.dados.values()][0];
   assert.ok(primeira, "a primeira marcação tem que ser gravada");
   await new Promise((ok) => setTimeout(ok, 5));
-  await preparar(`/p/${c.id}/preparar?t=${c.t}`, env);
+  await preparar(`/p/${c.id}/preparar?t=${c.t}`, env, "Bruno");
   assert.equal([...kv.dados.values()][0], primeira);
 });
 
