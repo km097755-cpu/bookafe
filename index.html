@@ -665,9 +665,13 @@ textarea { min-height: 4rem; resize: vertical; }
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pedido: pedido, quem: quem(), total_cents: tot,
-        itens: itensDoPedido().map(function (l) { return { nome: l.it.nome, q: l.q, cents: l.it.cents }; }) })
+        // só id e quantidade: o servidor confere o preço no cardápio publicado
+        itens: itensDoPedido().map(function (l) { return { id: l.it.id, q: l.q }; }) })
     }).then(function (r) {
-      return r.json().then(function (j) { if (!r.ok || !j.qr_code) throw new Error(j.erro || "erro " + r.status); return j; });
+      return r.json().then(function (j) {
+        if (r.ok && j.qr_code) return j;
+        var e = new Error(j.erro || "erro " + r.status); e.servidor = !!j.erro; throw e;
+      });
     }).then(function (c) {
       if (pedido !== pedidoId) return; // o cliente já voltou e fez outro pedido
       cobranca = c; salvaCobranca();
@@ -678,9 +682,11 @@ textarea { min-height: 4rem; resize: vertical; }
       if (pedido !== pedidoId) return;
       if (window.console) console.warn("Pix automático:", err);
       if (!pendente(LOJA.pix.chave)) {
-        pixComum(tot, "O Pix automático está fora do ar agora. Use este Pix comum: o Bookafé confere no banco antes de preparar.");
+        pixComum(tot, (err && err.servidor ? "O Pix automático não foi gerado: " + err.message + " Ou use" : "O Pix automático está fora do ar agora. Use") +
+          " este Pix comum: o Bookafé confere no banco antes de preparar.");
       } else {
         estadoPix("erro");
+        avisoPix(err && err.servidor ? err.message : "");
         $("qr").innerHTML = '<p class="note center">Volte ao pedido e tente de novo, ou escolha pagar ao atendente.</p>';
       }
     });
