@@ -1,0 +1,24 @@
+{
+  "deve_acionar": [
+    "revisa minhas sessões e vê o que dá pra virar skill",
+    "aprender com o histórico das minhas conversas",
+    "o que eu repito sempre nas sessões?",
+    "revisar a memória do CLAUDE.md"
+  ],
+  "nao_deve_acionar": [
+    "cria uma thumbnail pro vídeo do bookafé",
+    "monta o checklist do supermercado de hoje"
+  ],
+  "casos": [
+    {
+      "pedido": "roda o self-learning-agent nas sessões do último mês",
+      "criterios": [
+        "rodou o minerar e citou quantas sessões leu",
+        "propôs no máximo 3 skills, cada uma com exemplo real e resultado dos testes",
+        "mostrou mudanças de memória como antes e depois",
+        "não instalou nada antes do sim"
+      ],
+      "resultado": "pendente"
+    }
+  ]
+}
