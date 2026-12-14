@@ -32,11 +32,23 @@ beforeEach(() => {
       const p = {
         id, _chave: chave, status: "pending", transaction_amount: b.transaction_amount,
         external_reference: b.external_reference, metadata: b.metadata, payer: b.payer,
+        payment_method_id: b.payment_method_id, description: b.description,
         date_created: "2026-12-14T15:00:00.000-03:00", date_of_expiration: b.date_of_expiration,
         point_of_interaction: { transaction_data: { qr_code: "00020126MP" + id + "6304ABCD" } }
       };
       pagamentos.set(String(id), p);
       return resp(201, p);
+    }
+    // busca: imita /v1/payments/search filtrando status e date_approved, devolvendo no máx. 2 por página
+    if (u.pathname === "/v1/payments/search") {
+      const q = u.searchParams;
+      const ini = Date.parse(q.get("begin_date")), fim = Date.parse(q.get("end_date"));
+      const todos = [...pagamentos.values()]
+        .filter((p) => (!q.get("status") || p.status === q.get("status")) && p.date_approved &&
+          Date.parse(p.date_approved) >= ini && Date.parse(p.date_approved) <= fim)
+        .sort((a, b) => Date.parse(b.date_approved) - Date.parse(a.date_approved));
+      const offset = Number(q.get("offset") || 0), limit = Math.min(Number(q.get("limit") || 30), 2);
+      return resp(200, { paging: { total: todos.length, limit, offset }, results: todos.slice(offset, offset + limit) });
     }
     const m = u.pathname.match(/^\/v1\/payments\/(\d+)$/);
     if (m) return pagamentos.has(m[1]) ? resp(200, pagamentos.get(m[1])) : resp(404, { message: "not found" });
@@ -422,4 +434,87 @@ test("/equipe mostra aviso claro se o KV falhar (ex.: limite diário grátis)", 
   const r = await getEnv("/equipe?k=" + CHAVE, comEquipe(kv));
   assert.equal(r.status, 502);
   assert.match(await r.text(), /Não deu para carregar agora/);
+});
+
+// ---------- /equipe: pagos e NÃO preparados (busca no Mercado Pago) ----------
+const pagoEm = (id, iso) => Object.assign(pagamentos.get(id), { status: "approved", date_approved: iso });
+const pagamentoDeFora = (id, iso) => pagamentos.set(String(id), {
+  id, status: "approved", date_approved: iso, transaction_amount: 99, payment_method_id: "credit_card",
+  description: "Venda na maquininha", metadata: {}, external_reference: null
+});
+
+test("/equipe marca em vermelho os Pix pagos e não preparados do dia, com link para conferir", async () => {
+  const kv = kvFalso(), env = comEquipe(kv);
+  const a = await (await criar(pedidoDe("BKF1PRONTO", "Mesa 1 · Ana", [{ nome: "Café", q: 1, cents: 1000 }]))).json();
+  const b = await (await criar(pedidoDe("BKF2ESQUEC", "Mesa 2 · Rui", [{ nome: "Bolo", q: 2, cents: 1500 }]))).json();
+  const c = await (await criar(pedidoDe("BKF3ABERTO", "Mesa 3 · Lia", [{ nome: "Pão", q: 1, cents: 800 }]))).json();
+  pagoEm(a.id, "2026-12-01T10:00:00.000-03:00");
+  await preparar(`/p/${a.id}/preparar?t=${a.t}`, env, "Ana");
+  pagoEm(b.id, "2026-12-01T11:00:00.000-03:00");             // pago, ninguém tocou em "Vou preparar"
+  pagamentoDeFora(5555, "2026-12-01T12:00:00.000-03:00");      // venda que não é do cardápio
+  pagoEm(c.id, "2026-12-02T09:00:00.000-03:00");               // outro dia
+  const r = await getEnv("/equipe?k=" + CHAVE + "&dia=2026-12-01", env);
+  assert.equal(r.status, 200);
+  const h = await r.text();
+  assert.match(h, /1 pago e não preparado/);
+  const vermelho = h.slice(h.indexOf('class="dia faltam"'), h.indexOf("</ul>", h.indexOf('class="dia faltam"')));
+  assert.match(vermelho, /BKF2ESQUEC/);
+  assert.match(vermelho, /Mesa 2 · Rui/);
+  assert.match(vermelho, /R\$ 30,00/);
+  assert.match(vermelho, /pago às 11:00/);
+  assert.ok(vermelho.includes(`href="/p/${b.id}?t=${b.t}"`));
+  assert.doesNotMatch(vermelho, /BKF1PRONTO|BKF3ABERTO|maquininha|5555/);
+  assert.match(h, /Recebido no Mercado Pago: 2 Pix · R\$ 40,00/);
+  const busca = chamadas.map((x) => new URL(x.url)).find((u) => u.pathname === "/v1/payments/search");
+  assert.equal(busca.searchParams.get("status"), "approved");
+  assert.equal(busca.searchParams.get("range"), "date_approved");
+  assert.equal(busca.searchParams.get("begin_date"), "2026-12-01T00:00:00.000-03:00");
+  assert.equal(busca.searchParams.get("end_date"), "2026-12-01T23:59:59.999-03:00");
+});
+
+test("/equipe: Pix pago há menos de 15 min fica amarelo (acabou de pagar), não vermelho", async () => {
+  const kv = kvFalso(), env = comEquipe(kv);
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id); // pago há 2 min
+  const h = await (await getEnv("/equipe?k=" + CHAVE, env)).text();
+  assert.match(h, /class="dia recente"/);
+  assert.match(h, /acabou de pagar/);
+  assert.match(h, /0 pagos e não preparados|Todos os Pix pagos/);
+});
+
+test("/equipe: tudo preparado mostra o ok; pedido preparado em outro dia não fica vermelho", async () => {
+  const kv = kvFalso(), env = comEquipe(kv);
+  const c = await (await criar(pedidoValido())).json();
+  pagoEm(c.id, "2026-12-01T23:58:00.000-03:00");
+  kv.dados.set("prep:" + c.id, JSON.stringify({ em: "2026-12-02T03:05:00.000Z", quem: "Ana" })); // preparado 00:05 do dia 2
+  const h = await (await getEnv("/equipe?k=" + CHAVE + "&dia=2026-12-01", env)).text();
+  assert.match(h, /Todos os Pix pagos neste dia foram preparados/);
+  assert.doesNotMatch(h, /class="dia faltam"/);
+});
+
+test("/equipe percorre todas as páginas da busca do Mercado Pago", async () => {
+  const kv = kvFalso(), env = comEquipe(kv);
+  for (let i = 0; i < 5; i++) {
+    const c = await (await criar(pedidoDe("BKFPAG" + i, "Mesa " + i, [{ nome: "Café", q: 1, cents: 500 }]))).json();
+    pagoEm(c.id, `2026-12-01T1${i}:00:00.000-03:00`);
+  }
+  const h = await (await getEnv("/equipe?k=" + CHAVE + "&dia=2026-12-01", env)).text();
+  assert.match(h, /5 pagos e não preparados/);
+  for (let i = 0; i < 5; i++) assert.match(h, new RegExp("BKFPAG" + i));
+  assert.equal(chamadas.filter((x) => new URL(x.url).pathname === "/v1/payments/search").length, 3);
+});
+
+test("/equipe continua mostrando os preparados se a busca do Mercado Pago falhar", async () => {
+  const kv = kvFalso(), env = comEquipe(kv);
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  await preparar(`/p/${c.id}/preparar?t=${c.t}`, env, "Ana");
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => new URL(url).pathname === "/v1/payments/search" ? resp(500, { message: "instável" }) : real(url, opts);
+  const r = await getEnv("/equipe?k=" + CHAVE, env);
+  assert.equal(r.status, 200);
+  const h = await r.text();
+  assert.match(h, /BKF1A2B3C/);
+  assert.match(h, /Não deu para buscar os Pix pagos no Mercado Pago agora/);
+  assert.doesNotMatch(h, /Todos os Pix pagos/);
 });

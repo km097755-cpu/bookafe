@@ -14,6 +14,7 @@ const MAX_ITENS = 50;
 const HORAS_ANTIGO = 6;  // Pix pago há mais que isso ganha alerta de "pagamento antigo"
 const DIAS_MARCA = 400;  // por quanto tempo o KV lembra que um Pix já foi usado
 const MIN_ATUALIZA = 5;  // /equipe se atualiza sozinha a cada 5 min (o KV grátis tem 1.000 list() por dia)
+const MIN_RECENTE = 15;  // Pix pago há menos que isso e ainda não preparado: amarelo, não vermelho
 const COOKIE_NOME = "bkf_equipe"; // o celular da equipe lembra quem é (só o nome)
 
 class Erro extends Error {
@@ -254,17 +255,78 @@ async function equipeDia(url, env, cab) {
       "<span><b>" + esc(texto(x.pedido, 25) || "—") + "</b><span class=\"cli\">" + esc(texto(x.cliente, 40) || "—") + "</span><small>por " + esc(texto(x.quem, 30) || "—") + "</small></span>" +
       '<span class="valor">' + reais(Number(x.cents) || 0) + "</span></a></li>");
   }
+  // pagos no Mercado Pago x preparados: quem pagou e ninguém tocou em "Vou preparar"?
+  let pagos = null;
+  try { pagos = await pagosDoDia(dia, env); } catch (e) { console.error(e); }
+  let blocoPagos;
+  if (!pagos) {
+    blocoPagos = '<div class="box espera alerta"><b>⚠️ Não deu para buscar os Pix pagos no Mercado Pago agora</b><span>A lista de preparados abaixo está certa; confira os pagos no app do Mercado Pago.</span></div>';
+  } else {
+    const vermelhos = [], recentes = [];
+    for (const p of pagos) {
+      if (await marcaDe(p.id, env)) continue;
+      const min = (Date.now() - Date.parse(p.em)) / 60000;
+      (min < MIN_RECENTE ? recentes : vermelhos).push(p);
+    }
+    const item = async function (p, extra) {
+      return '<li><a href="' + esc("/p/" + p.id + "?t=" + (await assina(p.id, env))) + '"><span class="hora">' + hora(p.em) + "</span>" +
+        "<span><b>" + esc(p.pedido || "—") + '</b><span class="cli">' + esc(p.cliente || "—") + "</span><small>" + extra + "</small></span>" +
+        '<span class="valor">' + reais(p.cents) + "</span></a></li>";
+    };
+    const nv = vermelhos.length, linhasV = [], linhasR = [];
+    for (const p of vermelhos) linhasV.push(await item(p, "pago às " + hora(p.em) + " · ninguém marcou “Vou preparar”"));
+    for (const p of recentes) linhasR.push(await item(p, "acabou de pagar (" + hora(p.em) + ")"));
+    const recebido = pagos.reduce(function (t, p) { return t + p.cents; }, 0);
+    blocoPagos =
+      (nv ? '<div class="box ruim"><b>⚠️ ' + nv + (nv === 1 ? " pago e não preparado" : " pagos e não preparados") + "</b>" +
+            "<span>Toque para conferir: o cliente pagou e ninguém tocou em “Vou preparar”.</span></div>" +
+            '<ul class="dia faltam">' + linhasV.join("") + "</ul>"
+          : '<p class="nota tudo-ok">✅ Todos os Pix pagos ' + (recentes.length ? "há mais de " + MIN_RECENTE + " min" : "neste dia") + " foram preparados.</p>") +
+      (recentes.length ? '<ul class="dia recente">' + linhasR.join("") + "</ul>" : "") +
+      '<p class="nota">Recebido no Mercado Pago: ' + pagos.length + " Pix · " + reais(recebido) + "</p>";
+  }
   const ir = function (d) { return esc("/equipe?k=" + encodeURIComponent(k) + "&dia=" + d); };
   const nav = '<nav><a href="' + ir(somaDia(dia, -1)) + '">← dia anterior</a>' +
     (dia < hoje ? '<a href="' + ir(somaDia(dia, 1)) + '">próximo dia →</a>' : "") + "</nav>";
   const n = lista.length;
   const corpo = "<h2>" + (dia === hoje ? "Hoje, " : "") + dia.slice(8, 10) + "/" + dia.slice(5, 7) + "</h2>" +
+    blocoPagos + "<h2>Preparados</h2>" +
     '<div class="box ok resumo"><b>' + n + (n === 1 ? " pedido" : " pedidos") + " · " + reais(total) + "</b>" +
     (pessoas ? "<span>" + pessoas + "</span>" : "") + "</div>" +
     (n ? '<ul class="dia">' + linhas.join("") + "</ul>" : '<p class="nota">Nenhum pedido preparado neste dia.</p>') + nav +
     '<p class="nota">Só entram aqui os pedidos marcados no botão "Vou preparar". Toque num pedido para abrir a conferência.' +
     (dia === hoje ? " Esta página atualiza sozinha a cada " + MIN_ATUALIZA + " minutos; puxe para baixo para ver na hora." : "") + "</p>";
   return html(200, "Pedidos " + dia, corpo, dia === hoje ? MIN_ATUALIZA * 60 : false, cab);
+}
+// Pix do cardápio aprovados no dia (horário de Brasília), direto do Mercado Pago
+async function pagosDoDia(dia, env) {
+  const loja = (env.LOJA_NOME || "Bookafé") + " · Pedido ";
+  const achados = new Map();
+  let offset = 0;
+  for (let pagina = 0; pagina < 20; pagina++) {
+    const q = new URLSearchParams({
+      sort: "date_approved", criteria: "desc", range: "date_approved", status: "approved",
+      begin_date: dia + "T00:00:00.000-03:00", end_date: dia + "T23:59:59.999-03:00",
+      limit: "100", offset: String(offset)
+    });
+    const r = await mp(env, "/v1/payments/search?" + q.toString());
+    const res = Array.isArray(r.results) ? r.results : [];
+    for (const p of res) {
+      const md = p.metadata || {};
+      // só os Pix que este servidor criou (ignora maquininha, link de pagamento etc.)
+      const doCardapio = p.payment_method_id === "pix" && (md.pedido || String(p.description || "").indexOf(loja) === 0);
+      if (!doCardapio || p.status !== "approved") continue;
+      achados.set(String(p.id), {
+        id: String(p.id).replace(/\D/g, ""), em: p.date_approved,
+        pedido: texto(md.pedido || p.external_reference, 25), cliente: texto(md.quem, 40),
+        cents: Math.round(Number(p.transaction_amount) * 100) || 0
+      });
+    }
+    offset += res.length;
+    const total = Number(r.paging && r.paging.total);
+    if (!res.length || !(offset < total)) break;
+  }
+  return [...achados.values()].sort(function (a, b) { return String(b.em).localeCompare(String(a.em)); });
 }
 // data de hoje no horário de Brasília, no formato AAAA-MM-DD
 function diaSP(d) { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(d); }
@@ -365,6 +427,7 @@ function html(status, titulo, corpo, refresh, cabecalho) {
     "input{font:inherit;padding:.8rem;border:2px solid #d9c6b3;border-radius:.8rem;background:#fff}" +
     "button{width:100%;font:inherit;font-weight:700;padding:1rem;border:0;border-radius:1rem;background:#7a4b25;color:#fff;cursor:pointer}" +
     ".dia{list-style:none;padding:0;margin:1rem 0 0;display:grid;gap:.5rem}.dia a{display:grid;grid-template-columns:auto 1fr auto;gap:.75rem;align-items:center;padding:.75rem;border-radius:.8rem;background:#fff;color:inherit;text-decoration:none;border:1px solid #eadccd}" +
+    ".faltam a{border:2px solid #e0846f;background:#fff5f2}.faltam small{color:#8a1f0b!important;font-weight:600}.recente a{border:2px solid #e8c66a;background:#fffaf0}.tudo-ok{color:#1d5a12;font-weight:600}" +
     ".dia small,.dia .cli{display:block}.dia small{color:#7d6a5a}.resumo b{font-size:1.5rem}.valor,.resumo b{white-space:nowrap}" +
     ".hora{font-weight:700;color:#7a4b25}.valor{font-weight:700}" +
     "nav{display:flex;justify-content:space-between;margin-top:1rem}nav a{color:#7a4b25;font-weight:600}" +

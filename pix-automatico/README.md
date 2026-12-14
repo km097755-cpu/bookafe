@@ -62,7 +62,14 @@ Abra esse endereço no navegador: deve aparecer `{"ok":true,...}`.
 
 ### 2b. Página da equipe (`/equipe`)
 
-Mostra os pedidos preparados no dia: total em R$, quantos cada pessoa preparou e a lista (hora, nº do pedido, cliente, valor, quem preparou). Tocar num pedido abre a conferência dele. Dá para ver dias anteriores.
+Mostra, de cima para baixo:
+
+- 🟥 **Pagos e não preparados:** Pix do cardápio que o Mercado Pago confirmou no dia, mas em que ninguém tocou em "Vou preparar" há mais de 15 minutos. Toque no pedido, confira e prepare (ou descubra por que ficou para trás).
+- 🟨 **Acabou de pagar:** pagos há menos de 15 minutos; o cliente provavelmente ainda está mandando o WhatsApp.
+- **Recebido no Mercado Pago:** quantos Pix do cardápio entraram no dia e o total.
+- 🟩 **Preparados:** total em R$, quantos cada pessoa preparou e a lista (hora, nº do pedido, cliente, valor, quem preparou).
+
+Tocar num pedido abre a conferência dele. Dá para ver dias anteriores. Vendas que não são do cardápio (maquininha, link de pagamento) ficam de fora.
 
 1. Depois do `npm run deploy`, abra no celular: `https://bookafe-pix.SEU-NOME.workers.dev/equipe?k=SUA_EQUIPE_CHAVE`
 2. Salve como atalho na tela inicial (no Chrome: ⋮ → *Adicionar à tela inicial*).
@@ -106,6 +113,7 @@ Depois de mudar, rode `npm run deploy` de novo.
 | Aparece "O Pix automático está fora do ar agora" | Servidor desligado, endereço errado em `pixAutomatico` ou site fora de `ALLOWED_ORIGINS` |
 | Link de conferência mostra "Servidor do Pix sem configuração" | Falta cadastrar algum `secret` do passo 2 |
 | "O Mercado Pago recusou: ..." | Access Token errado ou vencido, conta sem chave Pix, ou `PAYER_EMAIL` igual ao e-mail da conta |
+| `/equipe` mostra "Não deu para buscar os Pix pagos no Mercado Pago agora" | A lista de preparados continua certa; confira os pagos no app do Mercado Pago. Se repetir sempre, veja `npx wrangler tail` (Access Token sem permissão de leitura de pagamentos?) |
 | `/equipe` mostra "Chave inválida" | O `k=` do atalho está diferente do `EQUIPE_CHAVE` cadastrado (letras maiúsculas contam) |
 | `/equipe` mostra "Não deu para carregar agora" o dia todo | Limite grátis diário do KV esgotado: feche telas da `/equipe` abertas à toa; volta sozinho no dia seguinte (UTC) |
 | Página mostra "Aviso de link reaproveitado desligado" | O KV `CONFERIDOS` não está ligado: confira o bloco `[[kv_namespaces]]` no `wrangler.toml` e rode `npm run deploy` |
@@ -118,7 +126,7 @@ Depois de mudar, rode `npm run deploy` de novo.
   - `GET /pix/:id?t=` diz se o Pix foi pago.
   - `GET /p/:id?t=` é a página de conferência.
   - `POST /p/:id/preparar?t=` é o botão "Vou preparar": exige o campo `nome`, marca o Pix como usado no KV `CONFERIDOS` (só se estiver pago) e guarda o nome no cookie `bkf_equipe` do celular da equipe. Também grava a chave `dia:AAAA-MM-DD:id` com os dados no metadata, para a `/equipe`.
-  - `GET /equipe?k=&dia=AAAA-MM-DD` é a página da equipe (chave `EQUIPE_CHAVE`; sem `dia`, mostra hoje no horário de Brasília).
+  - `GET /equipe?k=&dia=AAAA-MM-DD` é a página da equipe (chave `EQUIPE_CHAVE`; sem `dia`, mostra hoje no horário de Brasília). Busca os Pix aprovados do dia em `GET /v1/payments/search` do Mercado Pago (filtra `payment_method_id = pix` com `metadata.pedido`) e cruza com as marcas `prep:` do KV.
   - O `t` é uma assinatura HMAC do id: sem ela, ninguém consulta pedidos dos outros.
 - `npm test`: testes com o Mercado Pago simulado.
 - O cardápio pergunta o status a cada 3 s e na hora em que o cliente volta do app do banco. Se o celular recarregar a página no meio do pagamento, o mesmo Pix é retomado (fica salvo no aparelho) e não nasce uma segunda cobrança.
