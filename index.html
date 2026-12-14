@@ -33,6 +33,12 @@ var LOJA = {
   // nome: como aparece no banco (até 25 letras). cidade: até 15 letras.
   pix: { chave: "A PREENCHER", nome: "BOOKAFE", cidade: "NHANDEARA" },
 
+  // Pix automático (opcional): endereço do servidor que confirma o Pix sozinho
+  // pelo Mercado Pago (passo a passo na pasta pix-automatico).
+  // Vazio "" = Pix comum, que a equipe confere no app do banco.
+  // Ex.: "https://bookafe-pix.seu-nome.workers.dev"
+  pixAutomatico: "",
+
   endereco: "A PREENCHER (rua, número, bairro)",
   horario: "A PREENCHER (dias e horários)",
   instagram: "bookafe_nhandeara",
@@ -205,6 +211,10 @@ textarea { min-height: 4rem; resize: vertical; }
 .qr svg { display: block; width: 100%; height: auto; }
 .pixcode { font: .78rem/1.4 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; padding: .6rem .8rem; border-radius: .7rem; background: var(--bg); border: 1px dashed var(--line); max-height: 5.5rem; overflow: auto; }
 .center { text-align: center; }
+.pixstatus { margin: 0; padding: .7rem .9rem; border-radius: .8rem; text-align: center; font-weight: 700; background: var(--warn-bg); color: var(--warn-fg); }
+.pixstatus[data-e="pago"] { background: color-mix(in srgb, var(--leaf) 28%, var(--surface)); color: var(--fg); font-size: 1.15rem; }
+.pixstatus[data-e="erro"], .pixstatus[data-e="expirou"] { background: color-mix(in srgb, var(--danger) 22%, var(--surface)); color: var(--fg); }
+#stepPix[data-e="pago"] .qr, #stepPix[data-e="pago"] .pixcode, #stepPix[data-e="pago"] #copy, #stepPix[data-e="pago"] .qr + .note, #stepPix[data-e="pago"] #back { display: none; }
 .big { font: 800 2.2rem var(--font-display); color: var(--accent); }
 .empty { color: var(--muted); text-align: center; padding-block: 1rem; margin: 0; }
 
@@ -298,12 +308,13 @@ textarea { min-height: 4rem; resize: vertical; }
     <header><h2>Pague com Pix</h2><button type="button" class="x" data-close aria-label="Fechar">×</button></header>
     <p class="warn" id="pixWarn" hidden></p>
     <div class="center"><div class="big" id="pixTotal"></div><p class="note"><strong class="quem"></strong> · Pedido <strong id="pixId"></strong></p></div>
+    <p class="pixstatus" id="pixStatus" role="status" aria-live="polite" hidden></p>
     <div class="qr" id="qr"></div>
     <p class="note center">Abra o app do seu banco, escolha <strong>Pix → Ler QR Code</strong>. O valor já vem preenchido.</p>
     <div class="pixcode" id="pixCode"></div>
     <button type="button" class="ghost" id="copy">Copiar código Pix (copia e cola)</button>
     <button type="button" class="primary" id="paid">Já paguei: enviar pedido no WhatsApp</button>
-    <p class="note center">O Bookafé confere o pagamento no banco e confirma pelo WhatsApp.</p>
+    <p class="note center" id="pixNota">O Bookafé confere o pagamento no banco e confirma pelo WhatsApp.</p>
     <button type="button" class="ghost" id="back">Voltar ao pedido</button>
   </div>
 
@@ -528,6 +539,12 @@ textarea { min-height: 4rem; resize: vertical; }
 
   $("openCart").addEventListener("click", function () {
     $("err").textContent = "";
+    // Pix automático em andamento para este mesmo carrinho: volta direto para ele
+    if (cobranca && !cobranca.enviado && $("stepDone").hidden) {
+      var s = store.get(PIXKEY);
+      if (cobranca.pago || (s && s.cart === JSON.stringify(cart))) { abrirCobranca(); $("dlg").showModal(); return; }
+      pararConsulta(); cobranca = null; store.set(PIXKEY, null);
+    }
     renderLines(); show("stepCart");
     var salvo = store.get("bookafe-cliente"); if (salvo && !$("cliente").value) $("cliente").value = salvo;
     $("dlg").showModal();
@@ -578,23 +595,149 @@ textarea { min-height: 4rem; resize: vertical; }
   }
 
   var pixAtual = "";
-  function abrirPix() {
-    var tot = totalCents();
-    pixAtual = pixPayload(tot, pedidoId);
-    $("pixTotal").textContent = money(tot);
-    $("pixId").textContent = pedidoId;
-    mostraQuem();
-    $("pixCode").textContent = pixAtual;
-    var aviso = pendente(LOJA.pix.chave) ? "Chave Pix ainda não configurada: este QR é só demonstração e não funciona no banco." :
-      (LOJA.emAtualizacao ? "Modo de teste. Não pague." : "");
-    $("pixWarn").hidden = !aviso; $("pixWarn").textContent = aviso;
+  function desenhaPix(codigo, tot) {
+    pixAtual = codigo;
+    $("pixCode").textContent = codigo;
     try {
-      var qr = qrcode(0, "M"); qr.addData(pixAtual); qr.make();
+      var qr = qrcode(0, "M"); qr.addData(codigo); qr.make();
       $("qr").innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true, title: "QR Code Pix de " + money(tot) });
     } catch (err) { $("qr").innerHTML = '<p class="note">Não foi possível desenhar o QR. Use o código copia e cola abaixo.</p>'; }
     $("copy").textContent = "Copiar código Pix (copia e cola)";
+    $("copy").disabled = false;
+  }
+  function avisoPix(t) { $("pixWarn").hidden = !t; $("pixWarn").textContent = t || ""; }
+
+  function abrirPix() {
+    var tot = totalCents();
+    pararConsulta(); cobranca = null; store.set(PIXKEY, null);
+    $("pixTotal").textContent = money(tot);
+    $("pixId").textContent = pedidoId;
+    mostraQuem();
+    if (AUTO) { pixAutomatico(tot); } else { pixComum(tot, ""); }
     show("stepPix");
     $("paid").focus();
+  }
+
+  // Pix comum: QR gerado aqui mesmo; a equipe confere no app do banco
+  function pixComum(tot, motivo) {
+    estadoPix("");
+    desenhaPix(pixPayload(tot, pedidoId), tot);
+    avisoPix(motivo || (pendente(LOJA.pix.chave) ? "Chave Pix ainda não configurada: este QR é só demonstração e não funciona no banco." :
+      (LOJA.emAtualizacao ? "Modo de teste. Não pague." : "")));
+    $("pixNota").textContent = "O Bookafé confere o pagamento no banco e confirma pelo WhatsApp.";
+  }
+
+  // ---------- Pix automático (Mercado Pago, via servidor do Bookafé) ----------
+  var AUTO = String(LOJA.pixAutomatico || "").trim().replace(/\/+$/, "");
+  var PIXKEY = "bookafe-pix";
+  var cobranca = null; // { id, t, qr_code, expira, conferir, total_cents, pago, enviado }
+  var timer = null;
+
+  function estadoPix(e) {
+    var st = $("pixStatus"), b = $("paid");
+    $("stepPix").setAttribute("data-e", e);
+    st.setAttribute("data-e", e);
+    st.hidden = !e;
+    b.disabled = e === "gerando" || e === "expirou";
+    b.textContent = "Já paguei: enviar pedido no WhatsApp";
+    if (e === "gerando") st.textContent = "Gerando o Pix…";
+    if (e === "aguardando") st.textContent = "⏳ Aguardando o pagamento. A confirmação aparece aqui sozinha.";
+    if (e === "pago") { st.textContent = "✅ Pagamento confirmado!"; b.textContent = "Enviar pedido no WhatsApp"; }
+    if (e === "expirou") st.textContent = "Este Pix expirou ou foi cancelado. Volte ao pedido para gerar outro.";
+    if (e === "erro") st.textContent = "Não foi possível gerar o Pix agora.";
+  }
+
+  function salvaCobranca() {
+    store.set(PIXKEY, cobranca && {
+      c: cobranca, pedido: pedidoId, cart: JSON.stringify(cart),
+      form: { cliente: $("cliente").value, modo: modo(), mesa: $("mesa").value, end: $("endEntrega").value, obs: $("obs").value }
+    });
+  }
+
+  function pixAutomatico(tot) {
+    var pedido = pedidoId;
+    estadoPix("gerando");
+    avisoPix(LOJA.emAtualizacao ? "Modo de teste. Não pague." : "");
+    $("pixNota").textContent = "O pagamento é confirmado automaticamente pelo Mercado Pago.";
+    $("qr").innerHTML = '<p class="note center">Gerando o Pix…</p>';
+    $("pixCode").textContent = ""; $("copy").disabled = true;
+    fetch(AUTO + "/pix", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pedido: pedido, quem: quem(), total_cents: tot,
+        itens: itensDoPedido().map(function (l) { return { nome: l.it.nome, q: l.q, cents: l.it.cents }; }) })
+    }).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok || !j.qr_code) throw new Error(j.erro || "erro " + r.status); return j; });
+    }).then(function (c) {
+      if (pedido !== pedidoId) return; // o cliente já voltou e fez outro pedido
+      cobranca = c; salvaCobranca();
+      desenhaPix(c.qr_code, tot);
+      estadoPix("aguardando");
+      consultar(3000);
+    }).catch(function (err) {
+      if (pedido !== pedidoId) return;
+      if (window.console) console.warn("Pix automático:", err);
+      if (!pendente(LOJA.pix.chave)) {
+        pixComum(tot, "O Pix automático está fora do ar agora. Use este Pix comum: o Bookafé confere no banco antes de preparar.");
+      } else {
+        estadoPix("erro");
+        $("qr").innerHTML = '<p class="note center">Volte ao pedido e tente de novo, ou escolha pagar ao atendente.</p>';
+      }
+    });
+  }
+
+  function pararConsulta() { clearTimeout(timer); timer = null; }
+  // pergunta ao servidor, de tempos em tempos, se o Pix caiu
+  function consultar(espera) {
+    pararConsulta();
+    var c = cobranca;
+    if (!c || c.pago || c.enviado) return;
+    timer = setTimeout(function tick() {
+      if (cobranca !== c) return;
+      var fim = Date.parse(c.expira);
+      if (fim && Date.now() > fim + 60000) { estadoPix("expirou"); return; }
+      fetch(AUTO + "/pix/" + encodeURIComponent(c.id) + "?t=" + encodeURIComponent(c.t), { cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .then(function (s) {
+          if (cobranca !== c) return;
+          if (s.pago) { c.pago = true; salvaCobranca(); estadoPix("pago"); $("paid").focus(); return; }
+          if (s.status === "cancelled" || s.status === "rejected") { estadoPix("expirou"); return; }
+          timer = setTimeout(tick, 3000);
+        }, function () { if (cobranca === c) timer = setTimeout(tick, 6000); });
+    }, espera || 0);
+  }
+  // o cliente voltou do app do banco: confere na hora, sem esperar a próxima rodada
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && cobranca && !cobranca.pago && !cobranca.enviado) consultar(0);
+  });
+
+  // retomar um Pix em andamento (o celular pode recarregar a página enquanto o cliente paga no banco)
+  function retomarPix() {
+    var s = store.get(PIXKEY);
+    if (!AUTO || !s || !s.c || s.c.enviado || pausado) { store.set(PIXKEY, null); return; }
+    var fim = Date.parse(s.c.expira);
+    if (!s.c.pago && fim && Date.now() > fim + 60000) { store.set(PIXKEY, null); return; }
+    if (s.cart !== JSON.stringify(cart)) { store.set(PIXKEY, null); return; }
+    pedidoId = s.pedido; cobranca = s.c;
+    $("cliente").value = s.form.cliente || "";
+    var r = document.querySelector('input[name="modo"][value="' + s.form.modo + '"]'); if (r) r.checked = true;
+    $("mesa").value = s.form.mesa || ""; $("endEntrega").value = s.form.end || ""; $("obs").value = s.form.obs || "";
+    document.querySelector('input[name="pag"][value="pix"]').checked = true;
+    syncModo();
+    abrirCobranca();
+    $("dlg").showModal();
+  }
+  function abrirCobranca() {
+    var c = cobranca;
+    $("pixTotal").textContent = money(c.total_cents);
+    $("pixId").textContent = pedidoId;
+    mostraQuem();
+    avisoPix(LOJA.emAtualizacao ? "Modo de teste. Não pague." : "");
+    $("pixNota").textContent = "O pagamento é confirmado automaticamente pelo Mercado Pago.";
+    desenhaPix(c.qr_code, c.total_cents);
+    estadoPix(c.pago ? "pago" : "aguardando");
+    show("stepPix");
+    consultar(0);
   }
 
   $("copy").addEventListener("click", function () {
@@ -606,7 +749,11 @@ textarea { min-height: 4rem; resize: vertical; }
       try { document.execCommand("copy"); ok(); } catch (e) { $("copy").textContent = "Selecione o código acima e copie"; }
     }
   });
-  $("back").addEventListener("click", function () { show("stepCart"); });
+  $("back").addEventListener("click", function () {
+    if (cobranca && cobranca.pago && !cobranca.enviado) return; // já pagou: não deixa gerar outro Pix
+    pararConsulta(); cobranca = null; store.set(PIXKEY, null);
+    show("stepCart");
+  });
   $("paid").addEventListener("click", enviar);
 
   // ---------- quem pediu ----------
@@ -641,7 +788,11 @@ textarea { min-height: 4rem; resize: vertical; }
     ls.forEach(function (l) { linhas.push(l.q + "x " + l.it.nome + " (" + money(l.it.cents) + ") = " + money(l.sub)); });
     linhas.push("*Total: " + money(tot) + "*");
     linhas.push("");
-    if (pag() === "pix") {
+    if (pag() === "pix" && cobranca) {
+      linhas.push(cobranca.pago ? "Pagamento: Pix de " + money(tot) + " — ✅ CONFIRMADO pelo Mercado Pago." :
+        "Pagamento: Pix de " + money(tot) + " — ⏳ cliente diz que pagou, mas AINDA SEM CONFIRMAÇÃO.");
+      linhas.push("Conferir antes de preparar: " + cobranca.conferir);
+    } else if (pag() === "pix") {
       linhas.push("Pagamento: Pix de " + money(tot) + " — cliente informou que JÁ PAGOU.");
       linhas.push("Identificador do Pix: " + pedidoId + " (conferir no app do banco antes de preparar)");
     } else {
@@ -657,12 +808,15 @@ textarea { min-height: 4rem; resize: vertical; }
     $("waAgain").href = waUrl;
     window.open(waUrl, "_blank", "noopener");
     mostraQuem();
-    $("doneInfo").textContent = pag() === "pix" ? "O Bookafé confere o Pix e confirma pelo WhatsApp." : textoPresencial(false);
+    $("doneInfo").textContent = pag() !== "pix" ? textoPresencial(false) :
+      (cobranca && cobranca.pago ? "Pagamento confirmado. Seu pedido já está com o Bookafé." : "O Bookafé confere o Pix e confirma pelo WhatsApp.");
+    if (cobranca) { cobranca.enviado = true; pararConsulta(); store.set(PIXKEY, null); }
     show("stepDone");
   }
 
   $("newOrder").addEventListener("click", function () {
     cart = {}; store.set(KEY, cart);
+    pararConsulta(); cobranca = null; store.set(PIXKEY, null);
     $("obs").value = "";
     $("troco").value = "";
     $("cliente").value = ""; store.set("bookafe-cliente", ""); // próxima pessoa da mesa digita o próprio nome
@@ -672,6 +826,7 @@ textarea { min-height: 4rem; resize: vertical; }
 
   // ---------- início ----------
   renderMenu(); renderModos(); refreshBar(); spy();
+  retomarPix();
 })();
 </script>
 
