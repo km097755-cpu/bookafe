@@ -3,8 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Bookafé · Cardápio</title>
-<meta name="description" content="Cardápio digital do Bookafé, cafeteria em Nhandeara-SP. Livros que levam à fé.">
+<title>Bookafé · Cafeteria em Nhandeara-SP | Cardápio</title>
+<meta name="description" content="Cardápio digital do Bookafé, cafeteria com cantinho de livros em Nhandeara-SP desde 2011. Escolha cafés, salgados e doces, pague com Pix e peça pelo WhatsApp.">
+<!-- SEO: endereço oficial da página. Os links com ?mesa= e ?teste= contam como esta mesma página para o Google. -->
+<link rel="canonical" href="https://km097755-cpu.github.io/bookafe/">
+<meta name="theme-color" content="#9a4f22">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="img/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<!-- Prévia do link no WhatsApp, Instagram e Facebook -->
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:site_name" content="Bookafé">
+<meta property="og:title" content="Bookafé · Cafeteria em Nhandeara-SP">
+<meta property="og:description" content="Livros que levam à fé. Veja o cardápio, peça pelo celular e pague com Pix.">
+<meta property="og:url" content="https://km097755-cpu.github.io/bookafe/">
+<meta property="og:image" content="https://km097755-cpu.github.io/bookafe/img/og-bookafe.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Bookafé, cafeteria em Nhandeara-SP desde 2011: xícara de café sobre uma pilha de livros">
+<meta name="twitter:card" content="summary_large_image">
 
 <script>
 /* =====================================================================
@@ -377,6 +395,51 @@ textarea { min-height: 4rem; resize: vertical; }
   $("insta").href = "https://instagram.com/" + LOJA.instagram;
   $("rodape").textContent = LOJA.nome + " · " + LOJA.lema + " · Preços sujeitos a alteração";
   if (mesaUrl) { $("mesaBadge").hidden = false; $("mesaBadge").textContent = "Você está na mesa " + mesaUrl; }
+
+  // ---------- SEO: ficha da cafeteria para o Google (schema.org) ----------
+  // Montada a partir da ÁREA DE EDIÇÃO: preencheu endereço/WhatsApp, a ficha atualiza sozinha.
+  (function () {
+    var site = "https://km097755-cpu.github.io/bookafe/";
+    var dietas = { "vegetariano": "VegetarianDiet", "sem glúten": "GlutenFreeDiet", "sem lactose": "LowLactoseDiet" };
+    var ficha = {
+      "@context": "https://schema.org",
+      "@type": "CafeOrCoffeeShop",
+      name: LOJA.nome,
+      slogan: LOJA.lema,
+      url: site,
+      image: site + "img/og-bookafe.png",
+      logo: site + "img/icon-512.png",
+      foundingDate: "2011",
+      servesCuisine: ["Café", "Lanches", "Doces"],
+      paymentAccepted: "Pix",
+      address: { "@type": "PostalAddress", addressLocality: "Nhandeara", addressRegion: "SP", addressCountry: "BR" },
+      sameAs: ["https://www.instagram.com/" + LOJA.instagram + "/"]
+    };
+    if (!pendente(LOJA.endereco)) ficha.address.streetAddress = LOJA.endereco;
+    if (!/^550*$/.test(LOJA.whatsapp)) ficha.telephone = "+" + LOJA.whatsapp;
+    // itens e preços só vão para o Google quando forem os de verdade (emAtualizacao: false)
+    if (!LOJA.emAtualizacao) {
+      ficha.hasMenu = {
+        "@type": "Menu", name: "Cardápio do " + LOJA.nome, url: site, inLanguage: "pt-BR",
+        hasMenuSection: CARDAPIO.map(function (cat) {
+          return { "@type": "MenuSection", name: cat.categoria, hasMenuItem: cat.itens.map(function (it) {
+            var item = { "@type": "MenuItem", name: it.nome, description: it.desc, offers: {
+              "@type": "Offer", price: (it.cents / 100).toFixed(2), priceCurrency: "BRL",
+              availability: "https://schema.org/" + (it.esgotado ? "OutOfStock" : "InStock") } };
+            var d = (it.tags || []).map(function (t) { return dietas[t] && "https://schema.org/" + dietas[t]; }).filter(Boolean);
+            if (d.length) item.suitableForDiet = d;
+            return item;
+          }) };
+        })
+      };
+    }
+    var ld = document.createElement("script");
+    ld.type = "application/ld+json";
+    ld.textContent = JSON.stringify(ficha);
+    document.head.appendChild(ld);
+    // link de teste da equipe (?teste=1) não aparece no Google
+    if (teste) { var nr = document.createElement("meta"); nr.name = "robots"; nr.content = "noindex"; document.head.appendChild(nr); }
+  })();
 
   // ---------- cardápio ----------
   function controle(it) {
