@@ -18,3 +18,8 @@ EXPIRA_MIN = "30"
 # Sem "id": o wrangler cria o KV sozinho no primeiro deploy (plano grátis).
 [[kv_namespaces]]
 binding = "CONFERIDOS"
+
+# Vigia a cada 5 minutos: avisa no WhatsApp os Pix pagos e não preparados.
+# Só roda de verdade se AVISO_WHATSAPP_FONE e AVISO_WHATSAPP_APIKEY estiverem cadastrados.
+[triggers]
+crons = ["*/5 * * * *"]

@@ -6,6 +6,8 @@
 //   GET  /p/:id?t=     página de conferência para a equipe (PAGO / AGUARDANDO / JÁ USADO)
 //   POST /p/:id/preparar?t=   botão "Vou preparar": marca o Pix como usado (KV CONFERIDOS)
 //   GET  /equipe?k=&dia=      pedidos preparados no dia, para a equipe (chave EQUIPE_CHAVE)
+//   POST /equipe/aviso-teste?k=   manda uma mensagem de teste no WhatsApp do dono
+//   Cron a cada 5 min (wrangler.toml): avisa no WhatsApp os Pix pagos e não preparados
 // Os segredos ficam no Cloudflare, nunca no cardápio. Passo a passo: README.md
 // =====================================================================
 
@@ -15,6 +17,8 @@ const HORAS_ANTIGO = 6;  // Pix pago há mais que isso ganha alerta de "pagament
 const DIAS_MARCA = 400;  // por quanto tempo o KV lembra que um Pix já foi usado
 const MIN_ATUALIZA = 5;  // /equipe se atualiza sozinha a cada 5 min (o KV grátis tem 1.000 list() por dia)
 const MIN_RECENTE = 15;  // Pix pago há menos que isso e ainda não preparado: amarelo, não vermelho
+const HORAS_VIGIA = 6;    // o cron olha os Pix pagos nas últimas 6 horas
+const MAX_NO_AVISO = 10;  // pedidos listados por mensagem de WhatsApp
 const COOKIE_NOME = "bkf_equipe"; // o celular da equipe lembra quem é (só o nome)
 
 class Erro extends Error {
@@ -22,6 +26,10 @@ class Erro extends Error {
 }
 
 export default {
+  // Cron Trigger (wrangler.toml): vigia os Pix pagos e não preparados
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(vigiar(env).catch(function (e) { console.error("vigia", e); }));
+  },
   async fetch(req, env) {
     const url = new URL(req.url);
     const cors = corsHeaders(req, env);
@@ -32,6 +40,7 @@ export default {
     const prep = url.pathname.match(/^\/p\/(\d+)\/preparar$/);
     if (req.method === "POST" && prep) return preparar(req, prep[1], url.searchParams.get("t"), env);
     if (req.method === "GET" && url.pathname === "/equipe") return equipe(url, env);
+    if (req.method === "POST" && url.pathname === "/equipe/aviso-teste") return avisoTeste(url, env);
 
     try {
       if (req.method === "POST" && url.pathname === "/pix") return json(await criar(req, url, env), 201, cors);
@@ -294,19 +303,78 @@ async function equipeDia(url, env, cab) {
     '<div class="box ok resumo"><b>' + n + (n === 1 ? " pedido" : " pedidos") + " · " + reais(total) + "</b>" +
     (pessoas ? "<span>" + pessoas + "</span>" : "") + "</div>" +
     (n ? '<ul class="dia">' + linhas.join("") + "</ul>" : '<p class="nota">Nenhum pedido preparado neste dia.</p>') + nav +
+    (avisoLigado(env)
+      ? '<p class="nota">📲 Aviso no WhatsApp: ligado (final ' + esc(String(env.AVISO_WHATSAPP_FONE).replace(/\D/g, "").slice(-4)) + "). " +
+        "Quando um Pix pago passar de " + MIN_RECENTE + " min sem ninguém preparar, chega uma mensagem.</p>" +
+        '<form method="post" action="' + esc("/equipe/aviso-teste?k=" + encodeURIComponent(k)) + '"><button class="sec">Enviar aviso de teste</button></form>'
+      : '<p class="nota">📲 Aviso no WhatsApp: desligado (veja o README para ligar).</p>') +
     '<p class="nota">Só entram aqui os pedidos marcados no botão "Vou preparar". Toque num pedido para abrir a conferência.' +
     (dia === hoje ? " Esta página atualiza sozinha a cada " + MIN_ATUALIZA + " minutos; puxe para baixo para ver na hora." : "") + "</p>";
   return html(200, "Pedidos " + dia, corpo, dia === hoje ? MIN_ATUALIZA * 60 : false, cab);
 }
+// ---------- aviso no WhatsApp (CallMeBot: manda só para o WhatsApp do dono) ----------
+function avisoLigado(env) { return !!(env.AVISO_WHATSAPP_FONE && env.AVISO_WHATSAPP_APIKEY); }
+// troque só esta função para usar outro jeito de mandar (ex.: WhatsApp Cloud API da Meta)
+async function enviaWhats(env, texto) {
+  const q = new URLSearchParams({ phone: env.AVISO_WHATSAPP_FONE, text: texto, apikey: env.AVISO_WHATSAPP_APIKEY });
+  try {
+    const r = await fetch("https://api.callmebot.com/whatsapp.php?" + q.toString());
+    if (!r.ok) console.error("WhatsApp (CallMeBot)", r.status);
+    return r.ok;
+  } catch (e) {
+    console.error("WhatsApp (CallMeBot)", e);
+    return false;
+  }
+}
+// a cada 5 min: Pix pagos há 15+ min, sem "Vou preparar" e ainda não avisados
+async function vigiar(env) {
+  if (!avisoLigado(env) || !env.CONFERIDOS || !env.MP_ACCESS_TOKEN) return;
+  const agora = Date.now();
+  const pagos = await pagosEntre(isoSP(agora - HORAS_VIGIA * 3600000), isoSP(agora), env);
+  const novos = [];
+  for (const p of pagos) {
+    if ((agora - Date.parse(p.em)) / 60000 < MIN_RECENTE) continue;
+    if (await marcaDe(p.id, env)) continue;
+    if (await env.CONFERIDOS.get("aviso:" + p.id)) continue;
+    novos.push(p);
+  }
+  if (!novos.length) return;
+  novos.sort(function (a, b) { return String(a.em).localeCompare(String(b.em)); });
+  const n = novos.length;
+  // só nº do pedido, valor e hora: nada de nome do cliente nem links (a mensagem passa por um serviço de terceiros)
+  const linhas = novos.slice(0, MAX_NO_AVISO).map(function (p) { return "• " + (p.pedido || "—") + " · " + reais(p.cents) + " · pago às " + hora(p.em); });
+  const texto = "⚠️ " + (env.LOJA_NOME || "Bookafé") + ": " + n + (n === 1 ? " Pix pago e não preparado" : " Pix pagos e não preparados") + "\n" +
+    linhas.join("\n") + (n > MAX_NO_AVISO ? "\n…e mais " + (n - MAX_NO_AVISO) + "." : "") +
+    "\nAbra a página da equipe para conferir.";
+  if (!(await enviaWhats(env, texto))) return; // não marca: tenta de novo na próxima rodada
+  for (const p of novos) await env.CONFERIDOS.put("aviso:" + p.id, "1", { expirationTtl: 2 * 86400 });
+}
+async function avisoTeste(url, env) {
+  const cab = "Bookafé · Pedidos do dia";
+  const k = url.searchParams.get("k") || "";
+  if (!env.EQUIPE_CHAVE || !iguais(k, env.EQUIPE_CHAVE)) return html(403, "Chave inválida", '<div class="box ruim"><b>Chave inválida</b><span>Use o atalho da equipe com a chave certa.</span></div>', false, cab);
+  const volta = '<p><a href="' + esc("/equipe?k=" + encodeURIComponent(k)) + '">← Voltar aos pedidos do dia</a></p>';
+  if (!avisoLigado(env)) return html(501, "Aviso desligado", '<div class="box espera"><b>Aviso desligado</b><span>Falta cadastrar AVISO_WHATSAPP_FONE e AVISO_WHATSAPP_APIKEY (veja o README).</span></div>' + volta, false, cab);
+  const ok = await enviaWhats(env, "✅ " + (env.LOJA_NOME || "Bookafé") + ": teste do aviso de Pix pago e não preparado. Se chegou, está funcionando.");
+  return ok
+    ? html(200, "Teste enviado", '<div class="box ok"><b>Mensagem de teste enviada</b><span>Confira o WhatsApp em até 1 minuto.</span></div>' + volta, false, cab)
+    : html(502, "Falhou", '<div class="box ruim"><b>Não deu para enviar</b><span>Confira o número e a apikey do CallMeBot (veja o README) e tente de novo.</span></div>' + volta, false, cab);
+}
+// horário de Brasília (UTC-3) no formato que o Mercado Pago aceita
+function isoSP(ms) { return new Date(ms - 3 * 3600000).toISOString().replace("Z", "-03:00"); }
+
 // Pix do cardápio aprovados no dia (horário de Brasília), direto do Mercado Pago
 async function pagosDoDia(dia, env) {
+  return pagosEntre(dia + "T00:00:00.000-03:00", dia + "T23:59:59.999-03:00", env);
+}
+async function pagosEntre(inicio, fim, env) {
   const loja = (env.LOJA_NOME || "Bookafé") + " · Pedido ";
   const achados = new Map();
   let offset = 0;
   for (let pagina = 0; pagina < 20; pagina++) {
     const q = new URLSearchParams({
       sort: "date_approved", criteria: "desc", range: "date_approved", status: "approved",
-      begin_date: dia + "T00:00:00.000-03:00", end_date: dia + "T23:59:59.999-03:00",
+      begin_date: inicio, end_date: fim,
       limit: "100", offset: String(offset)
     });
     const r = await mp(env, "/v1/payments/search?" + q.toString());
@@ -426,6 +494,7 @@ function html(status, titulo, corpo, refresh, cabecalho) {
     "form{margin:1rem 0 0;display:grid;gap:.4rem}label{font-weight:600;color:#7a4b25}" +
     "input{font:inherit;padding:.8rem;border:2px solid #d9c6b3;border-radius:.8rem;background:#fff}" +
     "button{width:100%;font:inherit;font-weight:700;padding:1rem;border:0;border-radius:1rem;background:#7a4b25;color:#fff;cursor:pointer}" +
+    ".sec{background:#fff;color:#7a4b25;border:2px solid #7a4b25;padding:.7rem}" +
     ".dia{list-style:none;padding:0;margin:1rem 0 0;display:grid;gap:.5rem}.dia a{display:grid;grid-template-columns:auto 1fr auto;gap:.75rem;align-items:center;padding:.75rem;border-radius:.8rem;background:#fff;color:inherit;text-decoration:none;border:1px solid #eadccd}" +
     ".faltam a{border:2px solid #e0846f;background:#fff5f2}.faltam small{color:#8a1f0b!important;font-weight:600}.recente a{border:2px solid #e8c66a;background:#fffaf0}.tudo-ok{color:#1d5a12;font-weight:600}" +
     ".dia small,.dia .cli{display:block}.dia small{color:#7d6a5a}.resumo b{font-size:1.5rem}.valor,.resumo b{white-space:nowrap}" +

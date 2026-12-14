@@ -23,6 +23,8 @@ Se o servidor cair, o cardápio volta sozinho para o Pix comum (o de hoje, confe
 | Item | Custo |
 |---|---|
 | Cloudflare Workers (o servidor) | **Grátis** (até 100 mil acessos por dia) |
+| Cloudflare Cron (vigia a cada 5 min) | **Grátis** |
+| CallMeBot (aviso no WhatsApp do dono) | **Grátis** (uso pessoal; serviço de terceiros, sem garantia de entrega) |
 | Cloudflare KV (aviso JÁ USADO e página `/equipe`) | **Grátis** até 1.000 gravações por dia (cada pedido preparado usa 2, ou seja, ~500 pedidos/dia) e 1.000 aberturas da `/equipe` por dia |
 | Mercado Pago | Taxa do Pix por venda, conforme o seu plano no Mercado Pago (confira no app em *Seu negócio → Custos*) |
 
@@ -77,6 +79,33 @@ Tocar num pedido abre a conferência dele. Dá para ver dias anteriores. Vendas 
 
 > Só aparecem pedidos marcados no botão **"Vou preparar"**. A página se atualiza sozinha a cada 5 minutos (puxe para baixo para ver na hora): o limite grátis do KV é de 1.000 aberturas por dia.
 
+### 2c. Aviso no seu WhatsApp quando um Pix pago ficar sem preparo
+
+A cada 5 minutos o servidor olha os Pix pagos nas últimas 6 horas. Se algum passou de **15 minutos** sem ninguém tocar em "Vou preparar", chega no **seu** WhatsApp:
+
+```
+⚠️ Bookafé: 1 Pix pago e não preparado
+• BKF2ESQUEC · R$ 30,00 · pago às 11:00
+Abra a página da equipe para conferir.
+```
+
+Cada pedido é avisado **uma vez só**. Se o envio falhar, o servidor tenta de novo 5 minutos depois.
+
+O envio usa o **CallMeBot**, um serviço grátis que manda mensagem só para o seu próprio número. Para ligar (uns 5 minutos):
+
+1. Abra **callmebot.com** → *WhatsApp* e veja o número atual do robô (ele muda de tempos em tempos).
+2. Salve esse número nos contatos do celular e mande para ele, pelo WhatsApp: `I allow callmebot to send me messages`
+3. Em alguns minutos chega a sua **apikey** (um número).
+4. No terminal, dentro da pasta `pix-automatico`:
+   ```bash
+   npx wrangler secret put AVISO_WHATSAPP_FONE     # seu número com +55 e DDD, ex.: +5511999998888
+   npx wrangler secret put AVISO_WHATSAPP_APIKEY   # a apikey que o CallMeBot mandou
+   npm run deploy
+   ```
+5. Abra a `/equipe` e toque em **"Enviar aviso de teste"**. Tem que chegar uma mensagem em até 1 minuto.
+
+> **Privacidade:** a mensagem passa pelo CallMeBot, então ela leva só o nº do pedido, o valor e a hora. Sem nome de cliente, sem links e sem a chave da equipe. Para trocar pelo WhatsApp oficial da Meta (Cloud API), mude só a função `enviaWhats()` no `worker.js`.
+
 ### 3. Ligar no cardápio
 
 No `index.html`, na **ÁREA DE EDIÇÃO**, preencha:
@@ -114,6 +143,8 @@ Depois de mudar, rode `npm run deploy` de novo.
 | Link de conferência mostra "Servidor do Pix sem configuração" | Falta cadastrar algum `secret` do passo 2 |
 | "O Mercado Pago recusou: ..." | Access Token errado ou vencido, conta sem chave Pix, ou `PAYER_EMAIL` igual ao e-mail da conta |
 | `/equipe` mostra "Não deu para buscar os Pix pagos no Mercado Pago agora" | A lista de preparados continua certa; confira os pagos no app do Mercado Pago. Se repetir sempre, veja `npx wrangler tail` (Access Token sem permissão de leitura de pagamentos?) |
+| Aviso de teste diz "Não deu para enviar" | Número sem `+55`, apikey errada, ou o CallMeBot está instável: refaça o passo 2c |
+| Não chega aviso de pedido vermelho | Veja `npx wrangler tail` na hora cheia (o vigia roda a cada 5 min). A `/equipe` diz se o aviso está "ligado" |
 | `/equipe` mostra "Chave inválida" | O `k=` do atalho está diferente do `EQUIPE_CHAVE` cadastrado (letras maiúsculas contam) |
 | `/equipe` mostra "Não deu para carregar agora" o dia todo | Limite grátis diário do KV esgotado: feche telas da `/equipe` abertas à toa; volta sozinho no dia seguinte (UTC) |
 | Página mostra "Aviso de link reaproveitado desligado" | O KV `CONFERIDOS` não está ligado: confira o bloco `[[kv_namespaces]]` no `wrangler.toml` e rode `npm run deploy` |
@@ -126,6 +157,8 @@ Depois de mudar, rode `npm run deploy` de novo.
   - `GET /pix/:id?t=` diz se o Pix foi pago.
   - `GET /p/:id?t=` é a página de conferência.
   - `POST /p/:id/preparar?t=` é o botão "Vou preparar": exige o campo `nome`, marca o Pix como usado no KV `CONFERIDOS` (só se estiver pago) e guarda o nome no cookie `bkf_equipe` do celular da equipe. Também grava a chave `dia:AAAA-MM-DD:id` com os dados no metadata, para a `/equipe`.
+  - `POST /equipe/aviso-teste?k=` manda uma mensagem de teste pelo CallMeBot.
+  - `scheduled()` (Cron `*/5 * * * *`) busca os Pix pagos das últimas 6 h, pula os preparados, os com menos de 15 min e os já avisados (`aviso:id` no KV, 2 dias), e manda um WhatsApp só com os novos.
   - `GET /equipe?k=&dia=AAAA-MM-DD` é a página da equipe (chave `EQUIPE_CHAVE`; sem `dia`, mostra hoje no horário de Brasília). Busca os Pix aprovados do dia em `GET /v1/payments/search` do Mercado Pago (filtra `payment_method_id = pix` com `metadata.pedido`) e cruza com as marcas `prep:` do KV.
   - O `t` é uma assinatura HMAC do id: sem ela, ninguém consulta pedidos dos outros.
 - `npm test`: testes com o Mercado Pago simulado.

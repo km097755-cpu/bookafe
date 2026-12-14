@@ -15,14 +15,21 @@ const ENV = {
 const BASE = "https://bookafe-pix.exemplo.workers.dev";
 
 // ---------- Mercado Pago falso ----------
-let pagamentos, chamadas;
+let pagamentos, chamadas, whats, whatsFalha;
 beforeEach(() => {
   pagamentos = new Map();
   chamadas = [];
+  whats = [];          // mensagens que o CallMeBot falso "entregou"
+  whatsFalha = false;  // true = CallMeBot fora do ar
   globalThis.fetch = async (url, opts = {}) => {
+    const u = new URL(url);
+    if (u.hostname === "api.callmebot.com") {
+      if (whatsFalha) return new Response("erro", { status: 503 });
+      whats.push({ fone: u.searchParams.get("phone"), apikey: u.searchParams.get("apikey"), texto: u.searchParams.get("text") });
+      return new Response("Message queued", { status: 200 });
+    }
     chamadas.push({ url, opts });
     assert.equal(opts.headers.Authorization, "Bearer TEST-token");
-    const u = new URL(url);
     if (opts.method === "POST" && u.pathname === "/v1/payments") {
       const b = JSON.parse(opts.body);
       const chave = opts.headers["X-Idempotency-Key"];
@@ -517,4 +524,120 @@ test("/equipe continua mostrando os preparados se a busca do Mercado Pago falhar
   assert.match(h, /BKF1A2B3C/);
   assert.match(h, /Não deu para buscar os Pix pagos no Mercado Pago agora/);
   assert.doesNotMatch(h, /Todos os Pix pagos/);
+});
+
+// ---------- aviso no WhatsApp (Cron a cada 5 min + CallMeBot) ----------
+const AVISO = { AVISO_WHATSAPP_FONE: "+5511999998888", AVISO_WHATSAPP_APIKEY: "123456" };
+const comAviso = (kv) => ({ ...comEquipe(kv), ...AVISO });
+const rodarCron = async (env) => {
+  const pend = [];
+  await worker.scheduled({ scheduledTime: Date.now(), cron: "*/5 * * * *" }, env, { waitUntil: (p) => pend.push(p) });
+  await Promise.all(pend);
+};
+const vermelho = async (pedido, minAtras, cents = 1500) => {
+  const c = await (await criar(pedidoDe(pedido, "Mesa 9 · Zé Segredo", [{ nome: "Bolo", q: 1, cents }]))).json();
+  pagoEm(c.id, new Date(Date.now() - minAtras * 60000).toISOString());
+  return c;
+};
+
+test("cron avisa no WhatsApp o Pix pago e não preparado há 15+ min, uma vez só, sem nome do cliente", async () => {
+  const kv = kvFalso(), env = comAviso(kv);
+  await vermelho("BKFVERMEL1", 30, 3000);
+  await rodarCron(env);
+  assert.equal(whats.length, 1);
+  assert.equal(whats[0].fone, "+5511999998888");
+  assert.equal(whats[0].apikey, "123456");
+  assert.match(whats[0].texto, /1 Pix pago e não preparado/);
+  assert.match(whats[0].texto, /BKFVERMEL1 · R\$ 30,00 · pago às \d\d:\d\d/);
+  assert.match(whats[0].texto, /página da equipe/);
+  assert.doesNotMatch(whats[0].texto, /Zé Segredo|Mesa 9|https?:/);
+  await rodarCron(env);
+  assert.equal(whats.length, 1, "não repete o mesmo aviso");
+  const busca = chamadas.map((x) => new URL(x.url)).find((u) => u.pathname === "/v1/payments/search");
+  const janela = Date.parse(busca.searchParams.get("end_date")) - Date.parse(busca.searchParams.get("begin_date"));
+  assert.ok(Math.abs(janela - 6 * 3600000) < 120000, "olha as últimas 6 horas");
+});
+
+test("cron não avisa preparados, recentes (<15 min) nem vendas de fora do cardápio", async () => {
+  const kv = kvFalso(), env = comAviso(kv);
+  const pronto = await vermelho("BKFPRONTO1", 40);
+  await preparar(`/p/${pronto.id}/preparar?t=${pronto.t}`, env, "Ana");
+  await vermelho("BKFRECENT1", 5);
+  pagamentoDeFora(7777, new Date(Date.now() - 60 * 60000).toISOString());
+  await rodarCron(env);
+  assert.equal(whats.length, 0);
+});
+
+test("cron junta vários numa mensagem e depois avisa só o novo", async () => {
+  const kv = kvFalso(), env = comAviso(kv);
+  await vermelho("BKFPRIM001", 50);
+  await vermelho("BKFSEGU002", 20);
+  const terceiro = await vermelho("BKFTERC003", 5);
+  await rodarCron(env);
+  assert.equal(whats.length, 1);
+  assert.match(whats[0].texto, /2 Pix pagos e não preparados/);
+  assert.match(whats[0].texto, /BKFPRIM001/);
+  assert.match(whats[0].texto, /BKFSEGU002/);
+  assert.doesNotMatch(whats[0].texto, /BKFTERC003/);
+  pagoEm(terceiro.id, new Date(Date.now() - 16 * 60000).toISOString()); // passou dos 15 min
+  await rodarCron(env);
+  assert.equal(whats.length, 2);
+  assert.match(whats[1].texto, /1 Pix pago e não preparado/);
+  assert.match(whats[1].texto, /BKFTERC003/);
+  assert.doesNotMatch(whats[1].texto, /BKFPRIM001|BKFSEGU002/);
+});
+
+test("cron: se o WhatsApp falhar, tenta de novo na próxima rodada", async () => {
+  const kv = kvFalso(), env = comAviso(kv);
+  await vermelho("BKFFALHOU1", 30);
+  whatsFalha = true;
+  await rodarCron(env);
+  assert.equal(whats.length, 0);
+  assert.equal([...kv.dados.keys()].filter((k) => k.startsWith("aviso:")).length, 0);
+  whatsFalha = false;
+  await rodarCron(env);
+  assert.equal(whats.length, 1);
+  assert.match(whats[0].texto, /BKFFALHOU1/);
+});
+
+test("cron lista no máximo 10 pedidos por mensagem", async () => {
+  const kv = kvFalso(), env = comAviso(kv);
+  for (let i = 0; i < 12; i++) await vermelho("BKFMUITO" + String(i).padStart(2, "0"), 30 + i);
+  await rodarCron(env);
+  assert.equal(whats.length, 1);
+  assert.match(whats[0].texto, /12 Pix pagos e não preparados/);
+  assert.equal((whats[0].texto.match(/BKFMUITO/g) || []).length, 10);
+  assert.match(whats[0].texto, /e mais 2/);
+});
+
+test("cron sem WhatsApp ou sem KV configurado não faz nada (nem busca no Mercado Pago)", async () => {
+  await vermelho("BKFSEMCFG1", 30);
+  await rodarCron(comEquipe(kvFalso()));
+  await rodarCron({ ...ENV, ...AVISO });
+  assert.equal(whats.length, 0);
+  assert.equal(chamadas.filter((x) => new URL(x.url).pathname === "/v1/payments/search").length, 0);
+});
+
+test("/equipe mostra se o aviso está ligado e o botão de teste envia uma mensagem", async () => {
+  const kv = kvFalso();
+  const desligado = await (await getEnv("/equipe?k=" + CHAVE, comEquipe(kv))).text();
+  assert.match(desligado, /Aviso no WhatsApp: desligado/);
+  assert.doesNotMatch(desligado, /aviso-teste/);
+  const ligado = await (await getEnv("/equipe?k=" + CHAVE, comAviso(kv))).text();
+  assert.match(ligado, /Aviso no WhatsApp: ligado \(final 8888\)/);
+  assert.match(ligado, /<form method="post" action="\/equipe\/aviso-teste\?k=chave-da-equipe-123">/);
+
+  const teste = (k, env) => worker.fetch(new Request(BASE + "/equipe/aviso-teste?k=" + k, { method: "POST" }), env);
+  assert.equal((await teste("errada", comAviso(kv))).status, 403);
+  assert.equal(whats.length, 0);
+  assert.equal((await teste(CHAVE, comEquipe(kv))).status, 501);
+  const ok = await teste(CHAVE, comAviso(kv));
+  assert.equal(ok.status, 200);
+  assert.match(await ok.text(), /Mensagem de teste enviada/);
+  assert.equal(whats.length, 1);
+  assert.match(whats[0].texto, /teste/i);
+  whatsFalha = true;
+  const falhou = await teste(CHAVE, comAviso(kv));
+  assert.equal(falhou.status, 502);
+  assert.match(await falhou.text(), /Não deu para enviar/);
 });
