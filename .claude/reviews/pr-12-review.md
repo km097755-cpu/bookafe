@@ -3,7 +3,7 @@
 **Revisado**: 2026-12-14 (roteiro do `/ecc:code-review`, ECC v2.2.3)
 **Commit**: 2ae5db5 (já mesclado na main)
 **Decisão**: BLOCK — corrigir em um PR novo antes de ligar o `pixAutomatico` na loja
-**Atualização**: achados 1 e 2 corrigidos na branch `ccr-afa9c7ec-g6y4el` (preço lido do cardápio publicado + marcação "Entregue" no KV). Achados 3 a 6 continuam abertos.
+**Atualização**: achados 1, 2 e 3 corrigidos no PR #13 (preço lido do cardápio publicado, marcação "Entregue" no KV, limite de 20 Pix/min por IP). Achados 4 a 6 continuam abertos.
 
 ## Resumo
 O servidor está bem montado: links assinados com HMAC, escape de HTML na página da equipe, chave de idempotência e segredos fora do código. O problema é que ele confia nos preços que o próprio navegador do cliente manda.

@@ -1,7 +1,7 @@
 // =====================================================================
 // Bookafé · Pix automático
 // Servidor pequeno (Cloudflare Worker) que fala com o Mercado Pago:
-//   POST /pix                  cria a cobrança Pix do pedido e devolve o QR
+//   POST /pix                  cria a cobrança Pix do pedido e devolve o QR (limite por IP: LIMITE_PIX)
 //   GET  /pix/:id?t=           diz se aquele Pix já foi pago (o cardápio pergunta sozinho)
 //   GET  /p/:id?t=             página de conferência para a equipe (PAGO / AGUARDANDO / JÁ ENTREGUE)
 //   POST /p/:id/entregue?t=    a equipe marca o pedido como entregue (o mesmo Pix não vale de novo)
@@ -35,7 +35,7 @@ export default {
       if (req.method === "GET" && url.pathname === "/") return json({ ok: true, servico: "Bookafé · Pix automático" }, 200, cors);
       return json({ erro: "Endereço não encontrado." }, 404, cors);
     } catch (e) {
-      if (e instanceof Erro) return json({ erro: e.message }, e.status, cors);
+      if (e instanceof Erro) return json({ erro: e.message }, e.status, e.status === 429 ? Object.assign({ "Retry-After": "60" }, cors) : cors);
       console.error(e);
       return json({ erro: "Falha interna no servidor do Pix." }, 502, cors);
     }
@@ -45,6 +45,7 @@ export default {
 // ---------- criar a cobrança ----------
 async function criar(req, url, env) {
   exigeConfig(env);
+  await limitePorIp(req, env);
   if (!env.CARDAPIO_URL) throw new Erro(500, "Servidor do Pix sem configuração: falta CARDAPIO_URL.");
   let b;
   try { b = await req.json(); } catch (e) { throw new Erro(400, "Pedido em formato inválido."); }
@@ -98,6 +99,18 @@ async function criar(req, url, env) {
     total_cents: total,
     conferir: url.origin + "/p/" + id + "?t=" + t
   };
+}
+
+// ---------- limite de cobranças por IP ----------
+// Usa o Rate Limiting do Cloudflare (binding LIMITE_PIX no wrangler.toml): quem chama
+// POST /pix em loop recebe 429 e não cria cobranças na conta do Mercado Pago.
+// Sem o binding (ex.: rodando local), não limita.
+async function limitePorIp(req, env) {
+  if (!env.LIMITE_PIX || typeof env.LIMITE_PIX.limit !== "function") return;
+  const ip = req.headers.get("CF-Connecting-IP") || "sem-ip";
+  let ok = true;
+  try { ok = (await env.LIMITE_PIX.limit({ key: "pix:" + ip })).success; } catch (e) { console.error("limite", e); ok = true; }
+  if (!ok) throw new Erro(429, "Muitos pedidos de Pix seguidos deste aparelho ou rede. Espere um minuto e tente de novo.");
 }
 
 // ---------- o Pix já foi pago? ----------

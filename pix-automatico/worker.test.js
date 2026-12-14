@@ -211,6 +211,42 @@ test("o leitor recusa código no lugar de dados", () => {
   assert.throws(() => lerCardapio("var OUTRA = [];"));
 });
 
+// limitador falso no formato do Rate Limiting do Cloudflare: { success } por chave
+const limitador = (max) => {
+  const usos = new Map();
+  return { limit: async ({ key }) => { usos.set(key, (usos.get(key) || 0) + 1); return { success: usos.get(key) <= max }; }, usos };
+};
+const criarDoIp = (ip, body) =>
+  worker.fetch(new Request(BASE + "/pix", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://km097755-cpu.github.io", "CF-Connecting-IP": ip }, body: JSON.stringify(body) }), ENV);
+
+test("limite por IP: passou do limite, responde 429 e não cria cobrança no Mercado Pago", async () => {
+  ENV.LIMITE_PIX = limitador(3);
+  for (let i = 0; i < 3; i++) assert.equal((await criarDoIp("200.1.1.1", { ...pedidoValido(), pedido: "BKF" + i })).status, 201);
+  const antes = mpChamadas().length;
+  const r = await criarDoIp("200.1.1.1", { ...pedidoValido(), pedido: "BKF9" });
+  assert.equal(r.status, 429);
+  assert.equal(r.headers.get("Retry-After"), "60");
+  assert.equal(r.headers.get("Access-Control-Allow-Origin"), "https://km097755-cpu.github.io", "o cardápio precisa ler a mensagem");
+  assert.match((await r.json()).erro, /Espere um minuto/);
+  assert.equal(mpChamadas().length, antes, "não pode chamar o Mercado Pago");
+  assert.equal(ENV.LIMITE_PIX.usos.get("pix:200.1.1.1"), 4);
+  // outro IP segue normal
+  assert.equal((await criarDoIp("200.2.2.2", { ...pedidoValido(), pedido: "BKFX" })).status, 201);
+});
+
+test("limite por IP só vale para criar Pix: consultar status e conferência não contam", async () => {
+  ENV.LIMITE_PIX = limitador(1);
+  const c = await (await criarDoIp("200.1.1.1", pedidoValido())).json();
+  for (let i = 0; i < 5; i++) assert.equal((await get(`/pix/${c.id}?t=${c.t}`)).status, 200);
+  assert.equal((await get(`/p/${c.id}?t=${c.t}`)).status, 200);
+  assert.equal(ENV.LIMITE_PIX.usos.size, 1);
+});
+
+test("se o limitador do Cloudflare falhar, as vendas não param", async () => {
+  ENV.LIMITE_PIX = { limit: async () => { throw new Error("fora do ar"); } };
+  assert.equal((await criarDoIp("200.1.1.1", pedidoValido())).status, 201);
+});
+
 test("repetir o mesmo pedido não gera um segundo Pix", async () => {
   const a = await (await criar(pedidoValido())).json();
   const b = await (await criar(pedidoValido())).json();

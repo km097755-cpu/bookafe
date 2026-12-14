@@ -18,6 +18,14 @@ CARDAPIO_URL = "https://km097755-cpu.github.io/bookafe/"
 # Pix pago há mais de tantas horas ganha um aviso amarelo na página de conferência.
 ANTIGO_HORAS = "3"
 
+# Limite de cobranças por IP: no máximo 20 Pix novos por minuto vindos do mesmo IP.
+# Protege a conta do Mercado Pago de quem cria cobranças em loop. Grátis, sem passo extra.
+# (Clientes no mesmo Wi-Fi do Bookafé dividem o IP: 20 por minuto sobra para a casa.)
+[[ratelimits]]
+name = "LIMITE_PIX"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
+
 # Marcação "Entregue" (impede usar o mesmo Pix pago em outro pedido). Passo 2 do README:
 #   1) rode:  npx wrangler kv namespace create ENTREGAS
 #   2) apague o # das 3 linhas abaixo e troque COLE_O_ID_AQUI pelo id que o comando mostrou
