@@ -6,8 +6,13 @@ Com isto ligado, o cardápio **sabe sozinho quando o Pix caiu**:
 2. Ele paga no app do banco. Na tela do cardápio aparece **"✅ Pagamento confirmado!"** sem ele fazer nada.
 3. O pedido chega no WhatsApp com **"✅ CONFIRMADO pelo Mercado Pago"** e um link **"Conferir antes de preparar"**.
 4. A equipe toca no link e vê **PAGO ✅** (em verde), o valor, a hora e os itens, lidos na hora direto do Mercado Pago.
+5. Na hora de preparar, a equipe toca em **"🍳 Vou preparar este pedido"**. A partir daí, quem abrir o mesmo link de novo vê **JÁ USADO ⚠️** (em amarelo) com a hora em que foi preparado. Assim, um cliente não consegue reaproveitar o link de um pedido antigo já pago.
 
-> **Por que o link?** O cliente pode editar o texto do WhatsApp antes de enviar. A página do link, não: ela é assinada pelo servidor e mostra o que o Mercado Pago diz. **Regra da casa: só prepara quem viu PAGO ✅ no link.**
+> **Por que o link?** O cliente pode editar o texto do WhatsApp antes de enviar. A página do link, não: ela é assinada pelo servidor e mostra o que o Mercado Pago diz. **Regra da casa: só prepara quem viu PAGO ✅ no link e tocou em "Vou preparar". Se aparecer JÁ USADO ⚠️, não prepara.**
+
+> **Por que um botão, e não marcar ao abrir?** O WhatsApp abre o link sozinho para montar a prévia da mensagem. Se abrir já marcasse, a prévia gastaria o link antes de a equipe ver. O botão, a prévia nunca aperta.
+
+> **Pagamento antigo:** se o Pix foi pago há mais de 6 horas, a página mostra um alerta amarelo para conferir se é mesmo deste pedido. Esse alerta funciona mesmo sem o botão.
 
 Se o servidor cair, o cardápio volta sozinho para o Pix comum (o de hoje, conferido no app do banco). As vendas não param.
 
@@ -78,6 +83,7 @@ Publique. Pronto.
 | `ALLOWED_ORIGINS` | Sites que podem pedir Pix a este servidor | `https://km097755-cpu.github.io` |
 | `MAX_CENTS` | Valor máximo de um pedido no Pix automático, em centavos | `50000` (R$ 500,00) |
 | `EXPIRA_MIN` | Minutos até o QR expirar | `30` |
+| `[[kv_namespaces]]` `CONFERIDOS` | Memória do aviso **JÁ USADO**. O `npm run deploy` cria sozinho no Cloudflare (grátis) | ligado |
 
 Depois de mudar, rode `npm run deploy` de novo.
 
@@ -88,6 +94,7 @@ Depois de mudar, rode `npm run deploy` de novo.
 | Aparece "O Pix automático está fora do ar agora" | Servidor desligado, endereço errado em `pixAutomatico` ou site fora de `ALLOWED_ORIGINS` |
 | Link de conferência mostra "Servidor do Pix sem configuração" | Falta cadastrar algum `secret` do passo 2 |
 | "O Mercado Pago recusou: ..." | Access Token errado ou vencido, conta sem chave Pix, ou `PAYER_EMAIL` igual ao e-mail da conta |
+| Página mostra "Aviso de link reaproveitado desligado" | O KV `CONFERIDOS` não está ligado: confira o bloco `[[kv_namespaces]]` no `wrangler.toml` e rode `npm run deploy` |
 | Para ver os erros ao vivo | `npx wrangler tail` dentro desta pasta |
 
 ## Para quem mexe no código
@@ -96,6 +103,7 @@ Depois de mudar, rode `npm run deploy` de novo.
   - `POST /pix` cria a cobrança e confere se o total bate com os itens.
   - `GET /pix/:id?t=` diz se o Pix foi pago.
   - `GET /p/:id?t=` é a página de conferência.
+  - `POST /p/:id/preparar?t=` é o botão "Vou preparar": marca o Pix como usado no KV `CONFERIDOS` (só se estiver pago).
   - O `t` é uma assinatura HMAC do id: sem ela, ninguém consulta pedidos dos outros.
 - `npm test`: testes com o Mercado Pago simulado.
 - O cardápio pergunta o status a cada 3 s e na hora em que o cliente volta do app do banco. Se o celular recarregar a página no meio do pagamento, o mesmo Pix é retomado (fica salvo no aparelho) e não nasce uma segunda cobrança.

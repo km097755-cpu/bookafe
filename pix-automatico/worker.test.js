@@ -134,6 +134,100 @@ test("página de conferência mostra AGUARDANDO e depois PAGO, com itens e clien
   assert.match(h, /NÃO PAGO/);
 });
 
+// ---------- aviso de link já usado (KV falso) ----------
+const kvFalso = () => {
+  const dados = new Map();
+  return {
+    dados,
+    async get(k) { return dados.has(k) ? dados.get(k) : null; },
+    async put(k, v, opts) { dados.set(k, v); dados.opts = opts; }
+  };
+};
+const comKV = (kv) => ({ ...ENV, CONFERIDOS: kv });
+const getEnv = (path, env) => worker.fetch(new Request(BASE + path), env);
+const preparar = (path, env) => worker.fetch(new Request(BASE + path, { method: "POST" }), env);
+const pagar = (id) => Object.assign(pagamentos.get(id), { status: "approved", date_approved: new Date(Date.now() - 2 * 60000).toISOString() });
+
+test("PAGO mostra o botão 'Vou preparar', e a prévia do WhatsApp (GET) não gasta o link", async () => {
+  const kv = kvFalso(), env = comKV(kv);
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  for (let i = 0; i < 3; i++) {
+    const h = await (await getEnv(`/p/${c.id}?t=${c.t}`, env)).text();
+    assert.match(h, /PAGO ✅/);
+    assert.match(h, /<form method="post" action="\/p\/\d+\/preparar\?t=[A-Za-z0-9_-]+">/);
+    assert.match(h, /Vou preparar este pedido/);
+    assert.doesNotMatch(h, /<b>JÁ USADO/);
+  }
+  assert.equal(kv.dados.size, 0);
+});
+
+test("depois de 'Vou preparar', o mesmo link mostra JÁ USADO com a hora, sem verde", async () => {
+  const kv = kvFalso(), env = comKV(kv);
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  const r = await preparar(`/p/${c.id}/preparar?t=${c.t}`, env);
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get("Location"), `/p/${c.id}?t=${c.t}`);
+  assert.equal(kv.dados.size, 1);
+  assert.ok(kv.dados.opts.expirationTtl >= 30 * 86400);
+
+  const h = await (await getEnv(`/p/${c.id}?t=${c.t}`, env)).text();
+  assert.match(h, /JÁ USADO ⚠️/);
+  assert.match(h, /marcado como preparado em \d\d\/\d\d, \d\d:\d\d/);
+  assert.match(h, /Não prepare de novo/);
+  assert.doesNotMatch(h, /class="box ok"/);
+  assert.doesNotMatch(h, /Vou preparar este pedido/);
+  assert.match(h, /BKF1A2B3C/); // o nº do pedido continua visível para comparar
+});
+
+test("apertar 'Vou preparar' duas vezes guarda a primeira hora", async () => {
+  const kv = kvFalso(), env = comKV(kv);
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  await preparar(`/p/${c.id}/preparar?t=${c.t}`, env);
+  const primeira = [...kv.dados.values()][0];
+  assert.ok(primeira, "a primeira marcação tem que ser gravada");
+  await new Promise((ok) => setTimeout(ok, 5));
+  await preparar(`/p/${c.id}/preparar?t=${c.t}`, env);
+  assert.equal([...kv.dados.values()][0], primeira);
+});
+
+test("'Vou preparar' recusa token errado e Pix ainda não pago", async () => {
+  const kv = kvFalso(), env = comKV(kv);
+  const a = await (await criar(pedidoValido())).json();
+  const b = await (await criar({ ...pedidoValido(), pedido: "BKF9Z9Z9Z" })).json();
+  const errado = await preparar(`/p/${a.id}/preparar?t=${b.t}`, env);
+  assert.equal(errado.status, 404);
+  assert.match(await errado.text(), /Link inválido/);
+  const pendente = await preparar(`/p/${a.id}/preparar?t=${a.t}`, env);
+  assert.equal(pendente.status, 409);
+  assert.match(await pendente.text(), /ainda não foi pago/);
+  assert.equal(kv.dados.size, 0);
+});
+
+test("sem o KV configurado, a página segue funcionando e avisa que o aviso está desligado", async () => {
+  const c = await (await criar(pedidoValido())).json();
+  pagar(c.id);
+  const h = await (await get(`/p/${c.id}?t=${c.t}`)).text();
+  assert.match(h, /PAGO ✅/);
+  assert.doesNotMatch(h, /Vou preparar este pedido/);
+  assert.match(h, /CONFERIDOS/);
+  const r = await preparar(`/p/${c.id}/preparar?t=${c.t}`, ENV);
+  assert.equal(r.status, 501);
+});
+
+test("Pix pago há muitas horas ganha alerta de pagamento antigo, mesmo sem KV", async () => {
+  const c = await (await criar(pedidoValido())).json();
+  Object.assign(pagamentos.get(c.id), { status: "approved", date_approved: new Date(Date.now() - 7 * 3600000).toISOString() });
+  const h = await (await get(`/p/${c.id}?t=${c.t}`)).text();
+  assert.match(h, /PAGO ✅/);
+  assert.match(h, /Pago há mais de 6 horas/);
+  const novo = await (await criar({ ...pedidoValido(), pedido: "BKF5N5N5N" })).json();
+  pagar(novo.id);
+  assert.doesNotMatch(await (await get(`/p/${novo.id}?t=${novo.t}`)).text(), /Pago há mais de/);
+});
+
 test("escapa HTML vindo do cliente na página de conferência", async () => {
   const c = await (await criar({ ...pedidoValido(), quem: "<script>alert(1)</script>" })).json();
   const h = await (await get(`/p/${c.id}?t=${c.t}`)).text();

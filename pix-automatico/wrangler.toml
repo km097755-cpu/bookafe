@@ -13,3 +13,8 @@ ALLOWED_ORIGINS = "https://km097755-cpu.github.io"
 MAX_CENTS = "50000"
 # Minutos até o QR do Pix expirar.
 EXPIRA_MIN = "30"
+
+# Memória do aviso "JÁ USADO" (botão "Vou preparar" da página de conferência).
+# Sem "id": o wrangler cria o KV sozinho no primeiro deploy (plano grátis).
+[[kv_namespaces]]
+binding = "CONFERIDOS"

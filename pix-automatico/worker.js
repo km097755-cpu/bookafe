@@ -3,12 +3,15 @@
 // Servidor pequeno (Cloudflare Worker) que fala com o Mercado Pago:
 //   POST /pix          cria a cobrança Pix do pedido e devolve o QR
 //   GET  /pix/:id?t=   diz se aquele Pix já foi pago (o cardápio pergunta sozinho)
-//   GET  /p/:id?t=     página de conferência para a equipe (PAGO / AGUARDANDO)
+//   GET  /p/:id?t=     página de conferência para a equipe (PAGO / AGUARDANDO / JÁ USADO)
+//   POST /p/:id/preparar?t=   botão "Vou preparar": marca o Pix como usado (KV CONFERIDOS)
 // Os segredos ficam no Cloudflare, nunca no cardápio. Passo a passo: README.md
 // =====================================================================
 
 const MP = "https://api.mercadopago.com";
 const MAX_ITENS = 50;
+const HORAS_ANTIGO = 6;  // Pix pago há mais que isso ganha alerta de "pagamento antigo"
+const DIAS_MARCA = 400;  // por quanto tempo o KV lembra que um Pix já foi usado
 
 class Erro extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
@@ -22,6 +25,8 @@ export default {
 
     const conferir = url.pathname.match(/^\/p\/(\d+)$/);
     if (req.method === "GET" && conferir) return pagina(conferir[1], url.searchParams.get("t"), env);
+    const prep = url.pathname.match(/^\/p\/(\d+)\/preparar$/);
+    if (req.method === "POST" && prep) return preparar(prep[1], url.searchParams.get("t"), env);
 
     try {
       if (req.method === "POST" && url.pathname === "/pix") return json(await criar(req, url, env), 201, cors);
@@ -114,7 +119,20 @@ async function pagina(id, t, env) {
     const valor = reais(Math.round(Number(p.transaction_amount) * 100));
     let box, refresh = false;
     if (p.status === "approved") {
-      box = '<div class="box ok"><b>PAGO ✅</b><span>' + valor + " recebido em " + quando(p.date_approved) + "</span></div>";
+      const usado = await marcaDe(id, env);
+      if (usado) {
+        box = '<div class="box espera"><b>JÁ USADO ⚠️</b><span>Este Pix de ' + valor + " foi marcado como preparado em " + quando(usado) + ". Não prepare de novo. Se este pedido é novo, o link pode ser de um pedido antigo: confira o nº do pedido abaixo.</span></div>";
+      } else {
+        box = '<div class="box ok"><b>PAGO ✅</b><span>' + valor + " recebido em " + quando(p.date_approved) + "</span></div>";
+        const horas = (Date.now() - new Date(p.date_approved).getTime()) / 3600000;
+        if (horas > HORAS_ANTIGO) {
+          box += '<div class="box espera alerta"><b>⚠️ Pago há mais de ' + HORAS_ANTIGO + " horas</b><span>Confira se este pagamento é mesmo deste pedido (nº e itens abaixo).</span></div>";
+        }
+        box += env.CONFERIDOS
+          ? '<form method="post" action="/p/' + esc(id) + "/preparar?t=" + esc(t) + '"><button>🍳 Vou preparar este pedido</button></form>' +
+            '<p class="nota">Toque só na hora de preparar. Depois disso, este link passa a mostrar JÁ USADO para quem abrir de novo.</p>'
+          : '<p class="nota">Aviso de link reaproveitado desligado: falta ligar o KV CONFERIDOS (veja o README).</p>';
+      }
     } else if (p.status === "pending" || p.status === "in_process" || p.status === "authorized") {
       refresh = true;
       box = '<div class="box espera"><b>AGUARDANDO ⏳</b><span>Pix de ' + valor + " ainda não caiu. Esta página atualiza sozinha.</span></div>";
@@ -135,6 +153,34 @@ async function pagina(id, t, env) {
     if (!(e instanceof Erro)) console.error(e);
     return html(502, "Erro", '<div class="box ruim"><b>Não deu para conferir agora</b><span>' + esc(msg) + " Tente de novo em instantes ou confira no app do Mercado Pago.</span></div>", true);
   }
+}
+
+// ---------- "Vou preparar": marca o Pix como usado ----------
+// É um botão (POST) de propósito: a prévia de link do WhatsApp abre a página (GET)
+// sozinha, e não pode gastar o link antes de a equipe ver.
+async function preparar(id, t, env) {
+  try {
+    exigeConfig(env);
+    if (!(await confere(id, t, env))) return html(404, "Link inválido", '<div class="box ruim"><b>Link inválido</b><span>Este link de conferência não é do Bookafé ou foi alterado. Não prepare o pedido.</span></div>');
+    if (!env.CONFERIDOS) return html(501, "Aviso desligado", '<div class="box espera"><b>Aviso desligado</b><span>Falta ligar o KV CONFERIDOS no servidor (veja o README). Confira o nº do pedido antes de preparar.</span></div>');
+    const p = await mp(env, "/v1/payments/" + id);
+    if (p.status !== "approved") return html(409, "Ainda não pago", '<div class="box ruim"><b>Ainda não pago</b><span>Este Pix ainda não foi pago. Não prepare antes de receber.</span></div>');
+    if (!(await marcaDe(id, env))) {
+      await env.CONFERIDOS.put("prep:" + id, JSON.stringify({ em: new Date().toISOString() }), { expirationTtl: DIAS_MARCA * 86400 });
+    }
+    return new Response(null, { status: 303, headers: { Location: "/p/" + id + "?t=" + encodeURIComponent(t), "Cache-Control": "no-store" } });
+  } catch (e) {
+    const msg = e instanceof Erro ? e.message : "Falha ao consultar o Mercado Pago.";
+    if (!(e instanceof Erro)) console.error(e);
+    return html(502, "Erro", '<div class="box ruim"><b>Não deu para marcar agora</b><span>' + esc(msg) + " Tente de novo em instantes.</span></div>");
+  }
+}
+// quando este Pix foi marcado como preparado (ou null)
+async function marcaDe(id, env) {
+  if (!env.CONFERIDOS) return null;
+  const v = await env.CONFERIDOS.get("prep:" + id);
+  if (!v) return null;
+  try { return JSON.parse(v).em || null; } catch (e) { return null; }
 }
 
 const NOMES = { rejected: "recusado", cancelled: "cancelado ou expirado", refunded: "devolvido", charged_back: "contestado", in_mediation: "em disputa" };
@@ -214,6 +260,8 @@ function html(status, titulo, corpo, refresh) {
     ".ok{background:#dff3d8;color:#1d5a12}.espera{background:#fff1c2;color:#6b4e00}.ruim{background:#fde0da;color:#8a1f0b}" +
     "dl{display:grid;grid-template-columns:auto 1fr;gap:.3rem 1rem;margin:1.25rem 0 0}dt{color:#7d6a5a}dd{margin:0;font-weight:600}" +
     "ul{margin:.25rem 0 0;padding-left:1.2rem}.nota{color:#7d6a5a;font-size:.85rem;margin-top:1.5rem}" +
+    ".alerta{margin-top:.75rem}.alerta b{font-size:1.15rem}" +
+    "form{margin:1rem 0 0}button{width:100%;font:inherit;font-weight:700;padding:1rem;border:0;border-radius:1rem;background:#7a4b25;color:#fff;cursor:pointer}" +
     "</style></head><body><main><h1>Bookafé · Conferência do Pix</h1>" + corpo + "</main></body></html>";
   return new Response(doc, { status: status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
 }
