@@ -5,6 +5,7 @@
 //   GET  /pix/:id?t=   diz se aquele Pix já foi pago (o cardápio pergunta sozinho)
 //   GET  /p/:id?t=     página de conferência para a equipe (PAGO / AGUARDANDO / JÁ USADO)
 //   POST /p/:id/preparar?t=   botão "Vou preparar": marca o Pix como usado (KV CONFERIDOS)
+//   GET  /equipe?k=&dia=      pedidos preparados no dia, para a equipe (chave EQUIPE_CHAVE)
 // Os segredos ficam no Cloudflare, nunca no cardápio. Passo a passo: README.md
 // =====================================================================
 
@@ -12,6 +13,7 @@ const MP = "https://api.mercadopago.com";
 const MAX_ITENS = 50;
 const HORAS_ANTIGO = 6;  // Pix pago há mais que isso ganha alerta de "pagamento antigo"
 const DIAS_MARCA = 400;  // por quanto tempo o KV lembra que um Pix já foi usado
+const MIN_ATUALIZA = 5;  // /equipe se atualiza sozinha a cada 5 min (o KV grátis tem 1.000 list() por dia)
 const COOKIE_NOME = "bkf_equipe"; // o celular da equipe lembra quem é (só o nome)
 
 class Erro extends Error {
@@ -28,6 +30,7 @@ export default {
     if (req.method === "GET" && conferir) return pagina(conferir[1], url.searchParams.get("t"), env, nomeLembrado(req));
     const prep = url.pathname.match(/^\/p\/(\d+)\/preparar$/);
     if (req.method === "POST" && prep) return preparar(req, prep[1], url.searchParams.get("t"), env);
+    if (req.method === "GET" && url.pathname === "/equipe") return equipe(url, env);
 
     try {
       if (req.method === "POST" && url.pathname === "/pix") return json(await criar(req, url, env), 201, cors);
@@ -174,7 +177,13 @@ async function preparar(req, id, t, env) {
     const p = await mp(env, "/v1/payments/" + id);
     if (p.status !== "approved") return html(409, "Ainda não pago", '<div class="box ruim"><b>Ainda não pago</b><span>Este Pix ainda não foi pago. Não prepare antes de receber.</span></div>');
     if (!(await marcaDe(id, env))) {
-      await env.CONFERIDOS.put("prep:" + id, JSON.stringify({ em: new Date().toISOString(), quem: nome }), { expirationTtl: DIAS_MARCA * 86400 });
+      const em = new Date().toISOString(), ttl = DIAS_MARCA * 86400, md = p.metadata || {};
+      await env.CONFERIDOS.put("prep:" + id, JSON.stringify({ em: em, quem: nome }), { expirationTtl: ttl });
+      // índice do dia para a página /equipe: tudo vai no metadata, então 1 list() lê o dia inteiro
+      await env.CONFERIDOS.put("dia:" + diaSP(new Date(em)) + ":" + id, "1", {
+        expirationTtl: ttl,
+        metadata: { em: em, quem: nome, pedido: texto(md.pedido || p.external_reference, 25), cliente: texto(md.quem, 40), cents: Math.round(Number(p.transaction_amount) * 100) }
+      });
     }
     return new Response(null, { status: 303, headers: {
       Location: volta,
@@ -203,6 +212,71 @@ function nomeLembrado(req) {
   const m = ck.match(new RegExp("(?:^|;\\s*)" + COOKIE_NOME + "=([^;]*)"));
   if (!m) return "";
   try { return texto(decodeURIComponent(m[1]), 30); } catch (e) { return ""; }
+}
+
+// ---------- /equipe: pedidos preparados no dia ----------
+async function equipe(url, env) {
+  const cab = "Bookafé · Pedidos do dia";
+  try { return await equipeDia(url, env, cab); } catch (e) {
+    console.error(e);
+    return html(502, "Erro", '<div class="box ruim"><b>Não deu para carregar agora</b><span>Tente de novo em alguns minutos. Se repetir o dia todo, pode ser o limite diário grátis do Cloudflare KV (veja o README).</span></div>', false, cab);
+  }
+}
+async function equipeDia(url, env, cab) {
+  if (!env.EQUIPE_CHAVE) return html(501, "Página da equipe desligada", '<div class="box espera"><b>Desligada</b><span>Falta cadastrar a chave EQUIPE_CHAVE no servidor (veja o README).</span></div>', false, cab);
+  const k = url.searchParams.get("k") || "";
+  if (!iguais(k, env.EQUIPE_CHAVE)) return html(403, "Chave inválida", '<div class="box ruim"><b>Chave inválida</b><span>Use o atalho da equipe com a chave certa.</span></div>', false, cab);
+  if (!env.CONFERIDOS) return html(501, "Página da equipe desligada", '<div class="box espera"><b>Desligada</b><span>Falta ligar o KV CONFERIDOS no servidor (veja o README).</span></div>', false, cab);
+
+  const hoje = diaSP(new Date());
+  let dia = url.searchParams.get("dia") || hoje;
+  if (!diaValido(dia)) dia = hoje;
+
+  const lista = [];
+  let cursor;
+  do {
+    const r = await env.CONFERIDOS.list({ prefix: "dia:" + dia + ":", cursor: cursor });
+    for (const item of r.keys) if (item.metadata) lista.push(Object.assign({ id: item.name.split(":").pop() }, item.metadata));
+    cursor = r.list_complete ? null : r.cursor;
+  } while (cursor);
+  lista.sort(function (a, b) { return String(b.em).localeCompare(String(a.em)); });
+
+  const total = lista.reduce(function (t, x) { return t + (Number(x.cents) || 0); }, 0);
+  const porPessoa = {};
+  lista.forEach(function (x) { const q = texto(x.quem, 30) || "—"; porPessoa[q] = (porPessoa[q] || 0) + 1; });
+  const pessoas = Object.keys(porPessoa).sort(function (a, b) { return porPessoa[b] - porPessoa[a] || a.localeCompare(b); })
+    .map(function (q) { return esc(q) + ": " + porPessoa[q]; }).join(" · ");
+
+  const linhas = [];
+  for (const x of lista) {
+    const id = String(x.id).replace(/\D/g, "");
+    linhas.push('<li><a href="' + esc("/p/" + id + "?t=" + (await assina(id, env))) + '"><span class="hora">' + hora(x.em) + "</span>" +
+      "<span><b>" + esc(texto(x.pedido, 25) || "—") + "</b><span class=\"cli\">" + esc(texto(x.cliente, 40) || "—") + "</span><small>por " + esc(texto(x.quem, 30) || "—") + "</small></span>" +
+      '<span class="valor">' + reais(Number(x.cents) || 0) + "</span></a></li>");
+  }
+  const ir = function (d) { return esc("/equipe?k=" + encodeURIComponent(k) + "&dia=" + d); };
+  const nav = '<nav><a href="' + ir(somaDia(dia, -1)) + '">← dia anterior</a>' +
+    (dia < hoje ? '<a href="' + ir(somaDia(dia, 1)) + '">próximo dia →</a>' : "") + "</nav>";
+  const n = lista.length;
+  const corpo = "<h2>" + (dia === hoje ? "Hoje, " : "") + dia.slice(8, 10) + "/" + dia.slice(5, 7) + "</h2>" +
+    '<div class="box ok resumo"><b>' + n + (n === 1 ? " pedido" : " pedidos") + " · " + reais(total) + "</b>" +
+    (pessoas ? "<span>" + pessoas + "</span>" : "") + "</div>" +
+    (n ? '<ul class="dia">' + linhas.join("") + "</ul>" : '<p class="nota">Nenhum pedido preparado neste dia.</p>') + nav +
+    '<p class="nota">Só entram aqui os pedidos marcados no botão "Vou preparar". Toque num pedido para abrir a conferência.' +
+    (dia === hoje ? " Esta página atualiza sozinha a cada " + MIN_ATUALIZA + " minutos; puxe para baixo para ver na hora." : "") + "</p>";
+  return html(200, "Pedidos " + dia, corpo, dia === hoje ? MIN_ATUALIZA * 60 : false, cab);
+}
+// data de hoje no horário de Brasília, no formato AAAA-MM-DD
+function diaSP(d) { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(d); }
+function diaValido(dia) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(dia)) return false;
+  const d = new Date(dia + "T12:00:00Z");
+  return !isNaN(d) && d.toISOString().slice(0, 10) === dia; // recusa 2026-13-45 e 2026-02-31
+}
+function somaDia(dia, n) { return new Date(Date.parse(dia + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10); }
+function hora(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "—" : new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(d);
 }
 
 const NOMES = { rejected: "recusado", cancelled: "cancelado ou expirado", refunded: "devolvido", charged_back: "contestado", in_mediation: "em disputa" };
@@ -234,10 +308,14 @@ async function assina(id, env) {
 }
 async function confere(id, t, env) {
   if (!t) return false;
-  const certo = await assina(id, env);
-  if (certo.length !== t.length) return false;
+  return iguais(t, await assina(id, env));
+}
+// compara sem vazar pelo tempo de resposta quantas letras acertou
+function iguais(a, b) {
+  a = String(a); b = String(b);
+  if (!a || a.length !== b.length) return false;
   let dif = 0;
-  for (let i = 0; i < certo.length; i++) dif |= certo.charCodeAt(i) ^ t.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) dif |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return dif === 0;
 }
 
@@ -272,9 +350,9 @@ function expiracao(minutos) {
   const d = new Date(Date.now() + Math.max(5, minutos) * 60000 - 3 * 3600000);
   return d.toISOString().replace("Z", "-03:00");
 }
-function html(status, titulo, corpo, refresh) {
+function html(status, titulo, corpo, refresh, cabecalho) {
   const doc = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    (refresh ? '<meta http-equiv="refresh" content="5">' : "") +
+    (refresh ? '<meta http-equiv="refresh" content="' + (refresh === true ? 5 : refresh) + '">' : "") +
     '<meta name="robots" content="noindex"><title>' + esc(titulo) + " · Bookafé</title><style>" +
     "body{margin:0;font:17px/1.5 system-ui,sans-serif;background:#faf6f0;color:#2b1d12}main{max-width:32rem;margin:auto;padding:1.25rem}" +
     "h1{font-size:1.1rem;margin:0 0 1rem;color:#7a4b25}h2{font-size:1rem;margin:1.25rem 0 .25rem}" +
@@ -286,6 +364,10 @@ function html(status, titulo, corpo, refresh) {
     "form{margin:1rem 0 0;display:grid;gap:.4rem}label{font-weight:600;color:#7a4b25}" +
     "input{font:inherit;padding:.8rem;border:2px solid #d9c6b3;border-radius:.8rem;background:#fff}" +
     "button{width:100%;font:inherit;font-weight:700;padding:1rem;border:0;border-radius:1rem;background:#7a4b25;color:#fff;cursor:pointer}" +
-    "</style></head><body><main><h1>Bookafé · Conferência do Pix</h1>" + corpo + "</main></body></html>";
-  return new Response(doc, { status: status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
+    ".dia{list-style:none;padding:0;margin:1rem 0 0;display:grid;gap:.5rem}.dia a{display:grid;grid-template-columns:auto 1fr auto;gap:.75rem;align-items:center;padding:.75rem;border-radius:.8rem;background:#fff;color:inherit;text-decoration:none;border:1px solid #eadccd}" +
+    ".dia small,.dia .cli{display:block}.dia small{color:#7d6a5a}.resumo b{font-size:1.5rem}.valor,.resumo b{white-space:nowrap}" +
+    ".hora{font-weight:700;color:#7a4b25}.valor{font-weight:700}" +
+    "nav{display:flex;justify-content:space-between;margin-top:1rem}nav a{color:#7a4b25;font-weight:600}" +
+    "</style></head><body><main><h1>" + esc(cabecalho || "Bookafé · Conferência do Pix") + "</h1>" + corpo + "</main></body></html>";
+  return new Response(doc, { status: status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" } });
 }

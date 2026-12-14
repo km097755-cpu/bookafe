@@ -135,14 +135,22 @@ test("página de conferência mostra AGUARDANDO e depois PAGO, com itens e clien
 });
 
 // ---------- aviso de link já usado (KV falso) ----------
+// imita o KV do Cloudflare: get/put com metadata e list() paginado (2 por página, para testar o cursor)
 const kvFalso = () => {
-  const dados = new Map();
+  const dados = new Map(), meta = new Map();
   return {
-    dados,
+    dados, meta,
     async get(k) { return dados.has(k) ? dados.get(k) : null; },
-    async put(k, v, opts) { dados.set(k, v); dados.opts = opts; }
+    async put(k, v, opts = {}) { dados.set(k, v); dados.opts = opts; if (opts.metadata) meta.set(k, opts.metadata); },
+    async list({ prefix = "", cursor } = {}) {
+      const nomes = [...dados.keys()].filter((k) => k.startsWith(prefix)).sort();
+      const ini = cursor ? Number(cursor) : 0, fim = ini + 2;
+      const keys = nomes.slice(ini, fim).map((name) => ({ name, metadata: meta.get(name) }));
+      return fim >= nomes.length ? { keys, list_complete: true } : { keys, list_complete: false, cursor: String(fim) };
+    }
   };
 };
+const marcas = (kv) => [...kv.dados.keys()].filter((k) => k.startsWith("prep:"));
 const comKV = (kv) => ({ ...ENV, CONFERIDOS: kv });
 const getEnv = (path, env, cookie) => worker.fetch(new Request(BASE + path, { headers: cookie ? { Cookie: cookie } : {} }), env);
 // o botão manda o formulário com o nome de quem vai preparar (padrão: Ana)
@@ -174,7 +182,7 @@ test("depois de 'Vou preparar', o mesmo link mostra JÁ USADO com a hora, sem ve
   const r = await preparar(`/p/${c.id}/preparar?t=${c.t}`, env);
   assert.equal(r.status, 303);
   assert.equal(r.headers.get("Location"), `/p/${c.id}?t=${c.t}`);
-  assert.equal(kv.dados.size, 1);
+  assert.equal(marcas(kv).length, 1);
   assert.ok(kv.dados.opts.expirationTtl >= 30 * 86400);
 
   const h = await (await getEnv(`/p/${c.id}?t=${c.t}`, env)).text();
@@ -256,11 +264,12 @@ test("apertar 'Vou preparar' duas vezes guarda a primeira hora", async () => {
   const c = await (await criar(pedidoValido())).json();
   pagar(c.id);
   await preparar(`/p/${c.id}/preparar?t=${c.t}`, env);
-  const primeira = [...kv.dados.values()][0];
+  const primeira = kv.dados.get("prep:" + c.id);
   assert.ok(primeira, "a primeira marcação tem que ser gravada");
   await new Promise((ok) => setTimeout(ok, 5));
   await preparar(`/p/${c.id}/preparar?t=${c.t}`, env, "Bruno");
-  assert.equal([...kv.dados.values()][0], primeira);
+  assert.equal(kv.dados.get("prep:" + c.id), primeira);
+  assert.equal([...kv.dados.keys()].filter((k) => k.startsWith("dia:")).length, 1, "não duplica na lista do dia");
 });
 
 test("'Vou preparar' recusa token errado e Pix ainda não pago", async () => {
@@ -324,4 +333,93 @@ test("erro do Mercado Pago vira mensagem clara", async () => {
   const r = await criar(pedidoValido());
   assert.equal(r.status, 502);
   assert.match((await r.json()).erro, /Mercado Pago recusou: payer.email/);
+});
+
+// ---------- página /equipe (pedidos preparados do dia) ----------
+const CHAVE = "chave-da-equipe-123";
+const comEquipe = (kv) => ({ ...comKV(kv), EQUIPE_CHAVE: CHAVE });
+const hojeSP = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const pedidoDe = (pedido, quem, itens) => ({ pedido, quem, itens, total_cents: itens.reduce((t, i) => t + i.q * i.cents, 0) });
+
+test("/equipe exige a chave certa e avisa se a chave não foi configurada", async () => {
+  const kv = kvFalso();
+  assert.equal((await getEnv("/equipe", comEquipe(kv))).status, 403);
+  const errada = await getEnv("/equipe?k=chave-da-equipe-12", comEquipe(kv));
+  assert.equal(errada.status, 403);
+  assert.match(await errada.text(), /Chave inválida/);
+  const semChave = await getEnv("/equipe?k=" + CHAVE, comKV(kv));
+  assert.equal(semChave.status, 501);
+  assert.match(await semChave.text(), /EQUIPE_CHAVE/);
+  const semKV = await getEnv("/equipe?k=" + CHAVE, { ...ENV, EQUIPE_CHAVE: CHAVE });
+  assert.equal(semKV.status, 501);
+  assert.match(await semKV.text(), /CONFERIDOS/);
+});
+
+test("/equipe lista os pedidos preparados hoje, com total, contagem por pessoa e link de conferência", async () => {
+  const kv = kvFalso(), env = comEquipe(kv);
+  const pedidos = [
+    [pedidoDe("BKF1A1A1A", "Mesa 3 · Ana", [{ nome: "Café", q: 2, cents: 1000 }]), "Ana"],
+    [pedidoDe("BKF2B2B2B", "Mesa 5 · Rui", [{ nome: "Bolo", q: 1, cents: 1500 }]), "Bruno"],
+    [pedidoDe("BKF3C3C3C", "Retirada · Lia", [{ nome: "Pão", q: 1, cents: 800 }]), "Ana"]
+  ];
+  const ids = [];
+  for (const [ped, quem] of pedidos) {
+    const c = await (await criar(ped)).json();
+    pagar(c.id);
+    await preparar(`/p/${c.id}/preparar?t=${c.t}`, env, quem);
+    ids.push(c);
+  }
+  const r = await getEnv("/equipe?k=" + CHAVE, env);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("Cache-Control"), "no-store");
+  assert.equal(r.headers.get("Referrer-Policy"), "no-referrer");
+  const h = await r.text();
+  assert.match(h, /3 pedidos · R\$ 43,00/);
+  assert.match(h, /Ana: 2/);
+  assert.match(h, /Bruno: 1/);
+  for (const n of ["BKF1A1A1A", "BKF2B2B2B", "BKF3C3C3C", "Mesa 5 · Rui", "Retirada · Lia", "R$ 15,00"]) assert.ok(h.includes(n), n);
+  for (const c of ids) assert.ok(h.includes(`href="/p/${c.id}?t=${c.t}"`), "link de conferência do " + c.id);
+  assert.match(h, /http-equiv="refresh" content="300"/);
+  // mais novo primeiro
+  assert.ok(h.indexOf("BKF3C3C3C") < h.indexOf("BKF1A1A1A"));
+});
+
+test("/equipe mostra só o dia pedido; ?dia= navega e dia inválido volta para hoje", async () => {
+  const kv = kvFalso(), env = comEquipe(kv);
+  kv.dados.set("dia:2026-12-01:999", "1");
+  kv.meta.set("dia:2026-12-01:999", { em: "2026-12-01T15:00:00.000Z", quem: "Ana", pedido: "BKFANTIGO", cliente: "Mesa 1", cents: 500 });
+  const hoje = await (await getEnv("/equipe?k=" + CHAVE, env)).text();
+  assert.doesNotMatch(hoje, /BKFANTIGO/);
+  assert.match(hoje, /Nenhum pedido preparado/);
+  assert.match(hoje, new RegExp(hojeSP().split("-").reverse().slice(0, 2).join("\\/")));
+  const antigo = await (await getEnv("/equipe?k=" + CHAVE + "&dia=2026-12-01", env)).text();
+  assert.match(antigo, /BKFANTIGO/);
+  assert.match(antigo, /1 pedido · R\$ 5,00/);
+  assert.match(antigo, /href="\/equipe\?k=chave-da-equipe-123&amp;dia=2026-11-30"/);
+  assert.match(antigo, /href="\/equipe\?k=chave-da-equipe-123&amp;dia=2026-12-02"/);
+  assert.doesNotMatch(antigo, /http-equiv="refresh"/); // dia passado não precisa atualizar
+  for (const ruim of ["2026-13-45", "2026-02-31", "ontem", "2026-12-01%27%3E"]) {
+    const r = await getEnv("/equipe?k=" + CHAVE + "&dia=" + ruim, env);
+    assert.equal(r.status, 200, ruim);
+    assert.doesNotMatch(await r.text(), /BKFANTIGO/, ruim);
+  }
+});
+
+test("/equipe escapa nomes vindos do cliente e da equipe", async () => {
+  const kv = kvFalso(), env = comEquipe(kv);
+  const c = await (await criar({ ...pedidoValido(), quem: "<b>Mesa</b>" })).json();
+  pagar(c.id);
+  await preparar(`/p/${c.id}/preparar?t=${c.t}`, env, "<i>Ana</i>");
+  const h = await (await getEnv("/equipe?k=" + CHAVE, env)).text();
+  assert.doesNotMatch(h, /<b>Mesa<\/b>|<i>Ana<\/i>/);
+  assert.match(h, /&lt;b&gt;Mesa&lt;\/b&gt;/);
+  assert.match(h, /&lt;i&gt;Ana&lt;\/i&gt;/);
+});
+
+test("/equipe mostra aviso claro se o KV falhar (ex.: limite diário grátis)", async () => {
+  const kv = kvFalso();
+  kv.list = async () => { throw new Error("KV list() limit exceeded for the day."); };
+  const r = await getEnv("/equipe?k=" + CHAVE, comEquipe(kv));
+  assert.equal(r.status, 502);
+  assert.match(await r.text(), /Não deu para carregar agora/);
 });

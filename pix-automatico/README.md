@@ -23,6 +23,7 @@ Se o servidor cair, o cardápio volta sozinho para o Pix comum (o de hoje, confe
 | Item | Custo |
 |---|---|
 | Cloudflare Workers (o servidor) | **Grátis** (até 100 mil acessos por dia) |
+| Cloudflare KV (aviso JÁ USADO e página `/equipe`) | **Grátis** até 1.000 gravações por dia (cada pedido preparado usa 2, ou seja, ~500 pedidos/dia) e 1.000 aberturas da `/equipe` por dia |
 | Mercado Pago | Taxa do Pix por venda, conforme o seu plano no Mercado Pago (confira no app em *Seu negócio → Custos*) |
 
 ---
@@ -48,6 +49,7 @@ npx wrangler login                    # abre o navegador para entrar/criar conta
 npx wrangler secret put MP_ACCESS_TOKEN   # cole o Access Token do Mercado Pago
 npx wrangler secret put LINK_SECRET       # digite uma frase longa e aleatória (só o servidor usa)
 npx wrangler secret put PAYER_EMAIL       # um e-mail que NÃO seja o da sua conta Mercado Pago
+npx wrangler secret put EQUIPE_CHAVE      # senha da página /equipe: frase longa, diferente do LINK_SECRET
 npm run deploy
 ```
 
@@ -57,6 +59,16 @@ No fim, o terminal mostra o endereço do servidor, algo como:
 Abra esse endereço no navegador: deve aparecer `{"ok":true,...}`.
 
 > **PAYER_EMAIL:** o Mercado Pago exige um e-mail de "pagador" para criar o Pix. O cardápio não pede e-mail ao cliente, então o servidor usa sempre este. Use um e-mail seu que **não** seja o da conta que recebe (por exemplo, um Gmail pessoal), senão o Mercado Pago recusa.
+
+### 2b. Página da equipe (`/equipe`)
+
+Mostra os pedidos preparados no dia: total em R$, quantos cada pessoa preparou e a lista (hora, nº do pedido, cliente, valor, quem preparou). Tocar num pedido abre a conferência dele. Dá para ver dias anteriores.
+
+1. Depois do `npm run deploy`, abra no celular: `https://bookafe-pix.SEU-NOME.workers.dev/equipe?k=SUA_EQUIPE_CHAVE`
+2. Salve como atalho na tela inicial (no Chrome: ⋮ → *Adicionar à tela inicial*).
+3. Só entra quem tem a chave. Se alguém sair da equipe, troque a chave: `npx wrangler secret put EQUIPE_CHAVE` (o atalho antigo para de funcionar na hora).
+
+> Só aparecem pedidos marcados no botão **"Vou preparar"**. A página se atualiza sozinha a cada 5 minutos (puxe para baixo para ver na hora): o limite grátis do KV é de 1.000 aberturas por dia.
 
 ### 3. Ligar no cardápio
 
@@ -94,6 +106,8 @@ Depois de mudar, rode `npm run deploy` de novo.
 | Aparece "O Pix automático está fora do ar agora" | Servidor desligado, endereço errado em `pixAutomatico` ou site fora de `ALLOWED_ORIGINS` |
 | Link de conferência mostra "Servidor do Pix sem configuração" | Falta cadastrar algum `secret` do passo 2 |
 | "O Mercado Pago recusou: ..." | Access Token errado ou vencido, conta sem chave Pix, ou `PAYER_EMAIL` igual ao e-mail da conta |
+| `/equipe` mostra "Chave inválida" | O `k=` do atalho está diferente do `EQUIPE_CHAVE` cadastrado (letras maiúsculas contam) |
+| `/equipe` mostra "Não deu para carregar agora" o dia todo | Limite grátis diário do KV esgotado: feche telas da `/equipe` abertas à toa; volta sozinho no dia seguinte (UTC) |
 | Página mostra "Aviso de link reaproveitado desligado" | O KV `CONFERIDOS` não está ligado: confira o bloco `[[kv_namespaces]]` no `wrangler.toml` e rode `npm run deploy` |
 | Para ver os erros ao vivo | `npx wrangler tail` dentro desta pasta |
 
@@ -103,7 +117,8 @@ Depois de mudar, rode `npm run deploy` de novo.
   - `POST /pix` cria a cobrança e confere se o total bate com os itens.
   - `GET /pix/:id?t=` diz se o Pix foi pago.
   - `GET /p/:id?t=` é a página de conferência.
-  - `POST /p/:id/preparar?t=` é o botão "Vou preparar": exige o campo `nome`, marca o Pix como usado no KV `CONFERIDOS` (só se estiver pago) e guarda o nome no cookie `bkf_equipe` do celular da equipe.
+  - `POST /p/:id/preparar?t=` é o botão "Vou preparar": exige o campo `nome`, marca o Pix como usado no KV `CONFERIDOS` (só se estiver pago) e guarda o nome no cookie `bkf_equipe` do celular da equipe. Também grava a chave `dia:AAAA-MM-DD:id` com os dados no metadata, para a `/equipe`.
+  - `GET /equipe?k=&dia=AAAA-MM-DD` é a página da equipe (chave `EQUIPE_CHAVE`; sem `dia`, mostra hoje no horário de Brasília).
   - O `t` é uma assinatura HMAC do id: sem ela, ninguém consulta pedidos dos outros.
 - `npm test`: testes com o Mercado Pago simulado.
 - O cardápio pergunta o status a cada 3 s e na hora em que o cliente volta do app do banco. Se o celular recarregar a página no meio do pagamento, o mesmo Pix é retomado (fica salvo no aparelho) e não nasce uma segunda cobrança.
