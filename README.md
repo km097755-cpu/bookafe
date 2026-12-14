@@ -11,6 +11,7 @@ O cliente escolhe os itens, vê o subtotal de cada produto e o total, paga com *
 | `index.html` | O cardápio (o que o cliente vê) |
 | `qr-mesas.html` | Gera e imprime um QR Code por mesa. Cada QR abre o cardápio com o número da mesa já preenchido |
 | `qr-mesas.pdf` | Pronto para imprimir: Balcão + Mesas 1 a 10, 6 por folha A4 (2 folhas) |
+| `pix-automatico/` | Servidor opcional que confirma o Pix sozinho pelo Mercado Pago (passo a passo dentro da pasta) |
 
 Não precisa instalar nada: abra com duplo clique no navegador. Funciona sem internet (só as fontes vêm da internet).
 
@@ -32,7 +33,13 @@ Enquanto `emAtualizacao: true`, o cliente vê o aviso **"Cardápio em atualizaç
 
 - O QR Code Pix é gerado no padrão do Banco Central, com o valor exato do pedido e um identificador (ex.: `BKF4K9Z2Q`).
 - Depois de pagar, o cliente toca em **"Já paguei"** e o pedido vai para o WhatsApp com o total e o identificador.
-- **A página não tem como saber sozinha se o Pix caiu.** Antes de preparar, confira no app do banco se entrou um Pix com aquele valor e identificador. Confirmação automática exige um intermediador de pagamento (Mercado Pago, Asaas, PagSeguro etc.) e um pequeno servidor; fica como próximo passo.
+- **Sem o Pix automático, a página não sabe sozinha se o Pix caiu.** Antes de preparar, confira no app do banco se entrou um Pix com aquele valor e identificador.
+
+### Pix automático (confirmação sozinha, pelo Mercado Pago)
+
+Opcional. Com ele ligado, a tela do cliente vira **"✅ Pagamento confirmado!"** sozinha, e o pedido chega no WhatsApp com **"✅ CONFIRMADO pelo Mercado Pago"** e um link **"Conferir antes de preparar"**, que mostra PAGO ✅ direto do Mercado Pago. Se o servidor cair, o cardápio volta sozinho para o Pix comum.
+
+Para ligar: siga o passo a passo em [`pix-automatico/README.md`](pix-automatico/README.md) (servidor grátis no Cloudflare) e preencha `pixAutomatico` na ÁREA DE EDIÇÃO.
 
 ### Pagar para o atendente (cartão ou dinheiro)
 

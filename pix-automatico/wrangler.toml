@@ -1,0 +1,15 @@
+# Configuração do servidor do Pix automático no Cloudflare (plano grátis).
+# Segredos (MP_ACCESS_TOKEN, LINK_SECRET, PAYER_EMAIL) NÃO ficam aqui:
+# cadastre com  npx wrangler secret put NOME  (veja o README.md).
+name = "bookafe-pix"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+LOJA_NOME = "Bookafé"
+# Sites que podem pedir Pix a este servidor (separe por vírgula).
+ALLOWED_ORIGINS = "https://km097755-cpu.github.io"
+# Valor máximo de um pedido no Pix automático, em centavos (50000 = R$ 500,00).
+MAX_CENTS = "50000"
+# Minutos até o QR do Pix expirar.
+EXPIRA_MIN = "30"
