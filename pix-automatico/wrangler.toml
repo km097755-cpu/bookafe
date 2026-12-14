@@ -13,3 +13,14 @@ ALLOWED_ORIGINS = "https://km097755-cpu.github.io"
 MAX_CENTS = "50000"
 # Minutos até o QR do Pix expirar.
 EXPIRA_MIN = "30"
+# Endereço do cardápio publicado. O servidor lê os PREÇOS daqui (nunca do celular do cliente).
+CARDAPIO_URL = "https://km097755-cpu.github.io/bookafe/"
+# Pix pago há mais de tantas horas ganha um aviso amarelo na página de conferência.
+ANTIGO_HORAS = "3"
+
+# Marcação "Entregue" (impede usar o mesmo Pix pago em outro pedido). Passo 2 do README:
+#   1) rode:  npx wrangler kv namespace create ENTREGAS
+#   2) apague o # das 3 linhas abaixo e troque COLE_O_ID_AQUI pelo id que o comando mostrou
+# [[kv_namespaces]]
+# binding = "ENTREGAS"
+# id = "COLE_O_ID_AQUI"
