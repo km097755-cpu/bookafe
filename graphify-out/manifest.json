@@ -1,0 +1,56 @@
+{
+  "pix-automatico/package.json": {
+    "mtime": 1797245841.109075,
+    "seen": 1797246455.5817556,
+    "ast_hash": "e8ada0c3b79becfdc487addb408d0a33",
+    "semantic_hash": "e8ada0c3b79becfdc487addb408d0a33"
+  },
+  "pix-automatico/worker.js": {
+    "mtime": 1797245841.109075,
+    "seen": 1797246455.5817652,
+    "ast_hash": "aa40126223c692f6a742b9a7663481bd",
+    "semantic_hash": "aa40126223c692f6a742b9a7663481bd"
+  },
+  "pix-automatico/worker.test.js": {
+    "mtime": 1797245841.109075,
+    "seen": 1797246455.581769,
+    "ast_hash": "722a9459e240dde2e496442db102eff5",
+    "semantic_hash": "722a9459e240dde2e496442db102eff5"
+  },
+  "scripts/instalar-42-ferramentas.sh": {
+    "mtime": 1797246177.1789463,
+    "seen": 1797246455.5817707,
+    "ast_hash": "a0e5ffdb236c810d88a6fb3b07d641e0",
+    "semantic_hash": "a0e5ffdb236c810d88a6fb3b07d641e0"
+  },
+  "README.md": {
+    "mtime": 1797245841.1020346,
+    "seen": 1797246455.5817726,
+    "ast_hash": "c9072313403ebf052a0e300cdcdca645",
+    "semantic_hash": "c9072313403ebf052a0e300cdcdca645"
+  },
+  "index.html": {
+    "mtime": 1797245841.1020346,
+    "seen": 1797246455.581774,
+    "ast_hash": "1c4a6f622479fc2567675e8daa94612b",
+    "semantic_hash": "1c4a6f622479fc2567675e8daa94612b"
+  },
+  "pix-automatico/README.md": {
+    "mtime": 1797245841.109075,
+    "seen": 1797246455.5817766,
+    "ast_hash": "2772f785f8801866881e986064a072b3",
+    "semantic_hash": "2772f785f8801866881e986064a072b3"
+  },
+  "qr-mesas.html": {
+    "mtime": 1797103562.0630581,
+    "seen": 1797246455.5817776,
+    "ast_hash": "09797718e57ad3cb7d6cb74699847dc2",
+    "semantic_hash": "09797718e57ad3cb7d6cb74699847dc2"
+  },
+  "qr-mesas.pdf": {
+    "mtime": 1797103562.0630581,
+    "seen": 1797246455.5817795,
+    "ast_hash": "df276f30f3d3eabdbb86f5d33af6dc4a",
+    "semantic_hash": "df276f30f3d3eabdbb86f5d33af6dc4a"
+  }
+}
