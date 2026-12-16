@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "sync": "node sync-catalogo.mjs",
     "test": "node --test",
+    "predeploy": "node sync-catalogo.mjs --check",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {

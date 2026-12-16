@@ -71,6 +71,19 @@ Publique. Pronto.
 
 ---
 
+## Mudou preço ou item no cardápio? Rode `npm run sync`
+
+O servidor **não confia no preço que vem do navegador**: ele cobra o preço do arquivo `catalogo.js`, que é gerado a partir da ÁREA DE EDIÇÃO do `index.html`. Sempre que mudar preço, item ou `esgotado: true`:
+
+```bash
+npm run sync      # atualiza catalogo.js a partir do index.html
+npm run deploy    # o deploy recusa subir se catalogo.js estiver desatualizado
+```
+
+Se esquecer, `npm test` e `npm run deploy` avisam. Enquanto o servidor tiver o preço antigo, o cliente vê "O total não confere com o cardápio" e o pedido cai no Pix comum.
+
+---
+
 ## Ajustes (arquivo `wrangler.toml`)
 
 | Campo | Para que serve | Padrão |
@@ -93,7 +106,7 @@ Depois de mudar, rode `npm run deploy` de novo.
 ## Para quem mexe no código
 
 - `worker.js`: o servidor inteiro, sem dependências.
-  - `POST /pix` cria a cobrança e confere se o total bate com os itens.
+  - `POST /pix` recebe só `{id, q}` de cada item, calcula o total com os preços do `catalogo.js` e recusa se o total do cliente não bater.
   - `GET /pix/:id?t=` diz se o Pix foi pago.
   - `GET /p/:id?t=` é a página de conferência.
   - O `t` é uma assinatura HMAC do id: sem ela, ninguém consulta pedidos dos outros.

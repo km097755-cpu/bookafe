@@ -7,6 +7,8 @@
 // Os segredos ficam no Cloudflare, nunca no cardápio. Passo a passo: README.md
 // =====================================================================
 
+import { CATALOGO } from "./catalogo.js";
+
 const MP = "https://api.mercadopago.com";
 const MAX_ITENS = 50;
 
@@ -48,14 +50,19 @@ async function criar(req, url, env) {
 
   const itens = Array.isArray(b.itens) ? b.itens : [];
   if (!itens.length || itens.length > MAX_ITENS) throw new Erro(400, "Lista de itens inválida.");
+  // O preço vem SEMPRE do catálogo do servidor. O navegador só diz qual produto (id) e quantas unidades.
   let total = 0;
   const linhas = itens.map(function (it) {
-    const q = Number(it && it.q), c = Number(it && it.cents);
-    if (!Number.isInteger(q) || q < 1 || q > 99 || !Number.isInteger(c) || c < 1 || c > 100000) throw new Erro(400, "Item inválido no pedido.");
-    total += q * c;
-    return q + "x " + texto(it.nome, 60) + " (" + reais(c) + ")";
+    const q = Number(it && it.q);
+    const prod = it && typeof it.id === "string" && Object.hasOwn(CATALOGO, it.id) ? CATALOGO[it.id] : null;
+    if (!prod) throw new Erro(400, "Produto que não existe no cardápio.");
+    if (prod.esgotado) throw new Erro(400, prod.nome + " está esgotado.");
+    if (!Number.isInteger(q) || q < 1 || q > 99) throw new Erro(400, "Quantidade inválida no pedido.");
+    total += q * prod.cents;
+    return q + "x " + prod.nome + " (" + reais(prod.cents) + ")";
   });
-  if (Number(b.total_cents) !== total) throw new Erro(400, "O total não confere com os itens.");
+  // só uma checagem de sanidade: se o cardápio aberto no celular estiver velho, o total difere e o cliente é avisado
+  if (Number(b.total_cents) !== total) throw new Erro(400, "O total não confere com o cardápio. Atualize a página e refaça o pedido.");
   const max = Number(env.MAX_CENTS || 50000);
   if (total > max) throw new Erro(400, "Valor acima do limite do Pix automático (" + reais(max) + ").");
 

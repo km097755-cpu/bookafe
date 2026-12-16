@@ -665,7 +665,7 @@ textarea { min-height: 4rem; resize: vertical; }
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pedido: pedido, quem: quem(), total_cents: tot,
-        itens: itensDoPedido().map(function (l) { return { nome: l.it.nome, q: l.q, cents: l.it.cents }; }) })
+        itens: itensDoPedido().map(function (l) { return { id: l.it.id, q: l.q }; }) })
     }).then(function (r) {
       return r.json().then(function (j) { if (!r.ok || !j.qr_code) throw new Error(j.erro || "erro " + r.status); return j; });
     }).then(function (c) {

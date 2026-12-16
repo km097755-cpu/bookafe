@@ -49,7 +49,7 @@ const pedidoValido = () => ({
   pedido: "BKF1A2B3C",
   quem: "Mesa 3 · Ana",
   total_cents: 2800,
-  itens: [{ nome: "Cappuccino", q: 2, cents: 1000 }, { nome: "Pão de queijo", q: 1, cents: 800 }]
+  itens: [{ id: "cafes-cappuccino", q: 2 }, { id: "salgados-pao-de-queijo", q: 1 }]
 });
 const criar = (body, origin = "https://km097755-cpu.github.io") =>
   worker.fetch(new Request(BASE + "/pix", { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify(body) }), ENV);
@@ -89,13 +89,52 @@ test("recusa total que não bate com os itens", async () => {
 });
 
 test("recusa itens inválidos e valor acima do limite", async () => {
-  for (const itens of [[], [{ nome: "X", q: 0, cents: 100 }], [{ nome: "X", q: 1, cents: -5 }], [{ nome: "X", q: 1.5, cents: 100 }]]) {
+  const ruins = [[], [{ id: "cafes-expresso", q: 0 }], [{ id: "cafes-expresso", q: -1 }], [{ id: "cafes-expresso", q: 1.5 }], [{ id: "cafes-expresso", q: 100 }]];
+  for (const itens of ruins) {
     const r = await criar({ pedido: "BKF1", total_cents: 0, itens });
     assert.equal(r.status, 400, JSON.stringify(itens));
   }
-  const caro = await criar({ pedido: "BKF1", total_cents: 60000, itens: [{ nome: "Bolo", q: 6, cents: 10000 }] });
+  const caro = await criar({ pedido: "BKF1", total_cents: 54000, itens: [{ id: "doces-e-bolos-bolo-do-dia", q: 60 }] });
   assert.equal(caro.status, 400);
   assert.match((await caro.json()).erro, /limite/);
+});
+
+// ---------- PORTA 5: o preço nunca vem do navegador ----------
+test("ataque: preço adulterado no navegador é ignorado; total errado é recusado", async () => {
+  // o atacante manda o preço (cents) e o nome que quiser: o servidor ignora e usa o catálogo
+  const r = await criar({ pedido: "ATAQUE1", quem: "x", total_cents: 10, itens: [{ id: "cafes-cappuccino", q: 10, cents: 1, nome: "Brinde" }] });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).erro, /total não confere/);
+  assert.equal(chamadas.length, 0);
+  // mesmo mandando o total "certo" para o preço falso, nunca cobra menos que o catálogo
+  const r2 = await criar({ pedido: "ATAQUE2", quem: "x", total_cents: 10, itens: [{ id: "cafes-cappuccino", q: 1, cents: 10 }] });
+  assert.equal(r2.status, 400);
+  assert.equal(chamadas.length, 0);
+});
+
+test("cobra o preço do catálogo, não o que o navegador diz (nome e cents extras são ignorados)", async () => {
+  const r = await criar({ pedido: "OK1", quem: "x", total_cents: 1000, itens: [{ id: "cafes-cappuccino", q: 1, cents: 1, nome: "<b>x</b>" }] });
+  assert.equal(r.status, 201);
+  const enviado = JSON.parse(chamadas[0].opts.body);
+  assert.equal(enviado.transaction_amount, 10);
+  assert.equal(enviado.metadata.itens, "1x Cappuccino (R$ 10,00)");
+});
+
+test("recusa produto inexistente, id malicioso e item esgotado", async () => {
+  for (const id of ["nao-existe", "__proto__", "constructor", "toString", 123, null, undefined]) {
+    const r = await criar({ pedido: "BKF2", total_cents: 100, itens: [{ id, q: 1 }] });
+    assert.equal(r.status, 400, String(id));
+  }
+  const esgotado = await criar({ pedido: "BKF3", total_cents: 600, itens: [{ id: "doces-e-bolos-cookie", q: 1 }] });
+  assert.equal(esgotado.status, 400);
+  assert.match((await esgotado.json()).erro, /esgotado/);
+  assert.equal(chamadas.length, 0);
+});
+
+test("catalogo.js do servidor está em sincronia com o index.html", async () => {
+  const { gerarArquivo } = await import("./sync-catalogo.mjs");
+  const { readFileSync } = await import("node:fs");
+  assert.equal(readFileSync(new URL("./catalogo.js", import.meta.url), "utf8"), gerarArquivo(), "rode: npm run sync");
 });
 
 test("status: pendente, depois pago", async () => {
