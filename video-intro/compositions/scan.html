@@ -1,0 +1,42 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; color: #f1e6d6; }
+    .scan-h { position: absolute; left: 0; right: 0; text-align: center; font-family: "Playfair Display", serif; font-weight: 800; font-size: 128px; line-height: 1.05; letter-spacing: -.02em; }
+    #scan-h1 { top: 310px; } #scan-h2 { top: 450px; color: #e39a5c; font-style: italic; }
+    #scan-frame { position: absolute; left: 375px; top: 660px; width: 330px; height: 330px; }
+    #scan-line { position: absolute; left: 390px; top: 690px; width: 300px; height: 6px; border-radius: 3px; background: #e39a5c; box-shadow: 0 0 24px 6px rgba(227,154,92,.6); }
+    #scan-label { position: absolute; left: 0; right: 0; top: 1040px; text-align: center; font: 800 46px "Nunito", sans-serif; }
+    #scan-chips { position: absolute; left: 0; right: 0; top: 1130px; display: flex; justify-content: center; gap: 18px; }
+    .scan-chip { font: 800 34px "Nunito", sans-serif; padding: 12px 28px; border-radius: 999px; border: 3px solid #e39a5c; color: #e39a5c; }
+  </style>
+  <div id="root" data-composition-id="scan" data-width="1080" data-height="1920">
+    <div id="scan-h1" class="scan-h">Peça pelo</div>
+    <div id="scan-h2" class="scan-h">celular.</div>
+    <svg id="scan-frame" viewBox="0 0 330 330" fill="none">
+      <g stroke="#f1e6d6" stroke-width="12" stroke-linecap="round">
+        <path d="M6 90 V30 Q6 6 30 6 H90"/><path d="M240 6 H300 Q324 6 324 30 V90"/>
+        <path d="M324 240 V300 Q324 324 300 324 H240"/><path d="M90 324 H30 Q6 324 6 300 V240"/>
+      </g>
+      <g fill="#f1e6d6">
+        <rect x="52" y="52" width="76" height="76" rx="8"/><rect x="202" y="52" width="76" height="76" rx="8"/><rect x="52" y="202" width="76" height="76" rx="8"/>
+        <rect x="150" y="150" width="28" height="28"/><rect x="202" y="150" width="28" height="28"/><rect x="250" y="202" width="28" height="28"/>
+        <rect x="150" y="202" width="28" height="28"/><rect x="202" y="250" width="28" height="28"/><rect x="150" y="250" width="28" height="28"/>
+      </g>
+      <g fill="#1a1410"><rect x="72" y="72" width="36" height="36" rx="4"/><rect x="222" y="72" width="36" height="36" rx="4"/><rect x="72" y="222" width="36" height="36" rx="4"/></g>
+    </svg>
+    <div id="scan-line"></div>
+    <div id="scan-label">Escaneie o QR da sua mesa</div>
+    <div id="scan-chips"><span class="scan-chip">Pix</span><span class="scan-chip">Cartão</span><span class="scan-chip">Dinheiro</span></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    ["#scan-h1", "#scan-h2"].forEach((s, i) => {
+      tl.fromTo(s, { opacity: 0, y: 60, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.5, ease: "power4.out" }, 0.05 + i * 0.25);
+    });
+    tl.fromTo("#scan-frame", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.5, ease: "back.out(1.6)" }, 0.45);
+    tl.fromTo("#scan-line", { opacity: 0, y: 0 }, { opacity: 1, y: 290, duration: 0.9, ease: "sine.inOut", yoyo: true, repeat: 1 }, 0.95);
+    tl.fromTo("#scan-label", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 1.1);
+    tl.fromTo(".scan-chip", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out", stagger: 0.12 }, 1.5);
+    window.__timelines["scan"] = tl;
+  </script>
+</template>
